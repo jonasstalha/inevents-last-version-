@@ -1,10 +1,10 @@
 import { useAuth } from '@/src/context/AuthContext';
 import { FontAwesome5 } from '@expo/vector-icons';
-import { Tabs, useRouter } from 'expo-router';
+import { Tabs, usePathname, useRouter } from 'expo-router';
 import { collection, getDocs, getFirestore, onSnapshot, query, updateDoc, where } from 'firebase/firestore';
 import { Bell, LogIn } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
-import { Animated, Easing, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Animated, BackHandler, Easing, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
 const Theme = {
@@ -62,8 +62,17 @@ const Theme = {
 // Header component with title and right icons
 function Header({ title }) {
   const router = useRouter();
+  const pathname = usePathname();
   const { user } = useAuth();
   const [unreadCount, setUnreadCount] = useState(0);
+  const notificationNavigationPending = useRef(false);
+  const isNotificationsPage = pathname === '/invoices';
+
+  useEffect(() => {
+    if (!isNotificationsPage) {
+      notificationNavigationPending.current = false;
+    }
+  }, [isNotificationsPage]);
 
   useEffect(() => {
     if (!user?.uid) return;
@@ -84,7 +93,9 @@ function Header({ title }) {
   };
 
   const handleNotificationsPress = async () => {
-    router.push('/invoices');
+    if (isNotificationsPage || notificationNavigationPending.current) return;
+    notificationNavigationPending.current = true;
+    router.navigate('/invoices');
     if (!user?.uid) return;
     try {
       const db = getFirestore();
@@ -105,18 +116,21 @@ function Header({ title }) {
           <Text style={styles.headerTitle}>{title}</Text>
         </View>
         <View style={styles.headerRightIcons}>
-          <TouchableOpacity 
-            onPress={handleAuthNavigation} 
-            style={[styles.headerIconButton, styles.loginButton]}
-            activeOpacity={0.5}
-          >
-            <View style={styles.iconWrapper}>
-              <LogIn color={Theme.colors.primary} size={23} strokeWidth={2.5} />
-            </View>
-          </TouchableOpacity>
+          {!user && (
+            <TouchableOpacity 
+              onPress={handleAuthNavigation} 
+              style={[styles.headerIconButton, styles.loginButton]}
+              activeOpacity={0.5}
+            >
+              <View style={styles.iconWrapper}>
+                <LogIn color={Theme.colors.primary} size={23} strokeWidth={2.5} />
+              </View>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity 
             onPress={handleNotificationsPress} 
             style={styles.headerIconButton}
+            disabled={isNotificationsPage}
             activeOpacity={0.7}
           >
             <View style={styles.iconWrapper}>
@@ -262,6 +276,22 @@ function CustomTabBar({ state, descriptors, navigation }) {
 }
 
 export default function Layout() {
+  const router = useRouter();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (!router.canGoBack() && pathname !== '/') {
+        router.replace('/(client)');
+        return true;
+      }
+
+      return false;
+    });
+
+    return () => subscription.remove();
+  }, [router, pathname]);
+
   // Function to get page title based on route name
   const getPageTitle = (routeName) => {
     switch (routeName) {

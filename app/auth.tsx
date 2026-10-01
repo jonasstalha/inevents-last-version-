@@ -724,7 +724,11 @@ export default function AuthScreen() {
 
   // Handle back button
   const handleBack = () => {
-    router.replace("/");
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace("/(client)");
+    }
   };
 
   // Toggle Auth Mode

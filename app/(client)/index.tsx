@@ -106,7 +106,8 @@ export default function EventApp() {
   const [artistCount, setArtistCount] = useState<number>(artists.length);
   const [realServices, setRealServices] = useState<Service[]>([]);
   const [topTickets, setTopTickets] = useState<any[]>([]);
-  const [topGlobalServices, setTopGlobalServices] = useState<any[]>([]);
+  const [homeSearchServices, setHomeSearchServices] = useState<any[]>([]);
+  const [homeSearchLoading, setHomeSearchLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const { services } = useMarketplaceStore();
   const { savedArtists, getSavedArtists } = useApp();
@@ -133,6 +134,25 @@ export default function EventApp() {
     services.filter(s => (typeof s.rating === 'number' ? s.rating >= 4.5 : (parseFloat(s.reviews) >= 4.5)))
       .sort((a, b) => (b.rating || parseFloat(b.reviews)) - (a.rating || parseFloat(a.reviews)))
   , [services]);
+
+  const matchingHomeServices = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return [];
+
+    return homeSearchServices
+      .filter(service => [
+        service.title,
+        service.name,
+        service.serviceTitle,
+        service.location,
+        service.city,
+        service.category,
+        service.description,
+        service.artistName,
+        service.providerName,
+      ].filter(Boolean).join(' ').toLowerCase().includes(query))
+      .slice(0, 5);
+  }, [homeSearchServices, searchQuery]);
 
   // Navigation items with proper hooks
   const navigationItems = useMemo(() => [
@@ -351,7 +371,7 @@ export default function EventApp() {
   });
 
   const handleOpenHomeService = (serviceId: string | number) => {
-    router.replace({
+    router.push({
       pathname: '/(client)/(hidden)/gig/[gigId]',
       params: { gigId: String(serviceId) },
     });
@@ -593,16 +613,19 @@ export default function EventApp() {
     });
   }, []);
 
-  // Fetch top global services for logged-in users
+  // Load Firebase services so Home search results open valid detail records.
   useEffect(() => {
-    if (user) {
-      fetchAllServices().then((services) => {
-        // Sort by rating or reviews
+    fetchAllServices()
+      .then((services) => {
         const sorted = [...services].sort((a: any, b: any) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
-        setTopGlobalServices(sorted.slice(0, 8));
-      });
-    }
-  }, [user]);
+        setHomeSearchServices(sorted);
+      })
+      .catch((error) => {
+        console.warn('Failed to load Home search services:', error);
+        setHomeSearchServices([]);
+      })
+      .finally(() => setHomeSearchLoading(false));
+  }, []);
 
   // 2. Fetch real services from the marketplace API
   useEffect(() => {
@@ -811,11 +834,10 @@ export default function EventApp() {
               <Icon name="search" size={20} color="#9ca3af" style={styles.searchIcon} />
               <TextInput
                 style={styles.enhancedSearchInput}
-                placeholder="Search events, services, artists..."
+                placeholder="Search services..."
                 placeholderTextColor="#9ca3af"
                 value={searchQuery}
                 onChangeText={setSearchQuery}
-                onFocus={() => router.push('/(client)/search')}
               />
               {searchQuery.length > 0 && (
                 <TouchableOpacity
@@ -826,10 +848,39 @@ export default function EventApp() {
                 </TouchableOpacity>
               )}
             </View>
+            {searchQuery.trim().length > 0 && (
+              <View style={styles.homeSearchResults}>
+                {matchingHomeServices.length > 0 ? matchingHomeServices.map(service => (
+                  <TouchableOpacity
+                    key={String(service.id)}
+                    style={styles.homeSearchResult}
+                    onPress={() => handleOpenHomeService(service.id)}
+                    activeOpacity={0.7}
+                  >
+                    <View style={styles.homeSearchResultText}>
+                      <Text style={styles.homeSearchResultTitle} numberOfLines={1}>
+                        {service.title || service.name || service.serviceTitle || 'Service'}
+                      </Text>
+                      <Text style={styles.homeSearchResultMeta} numberOfLines={1}>
+                        {service.location || service.city || service.category || 'Service'}
+                        {service.price ? ` · ${service.price}` : ''}
+                      </Text>
+                    </View>
+                    <Icon name="chevron-right" size={18} color="#64748b" />
+                  </TouchableOpacity>
+                )) : (
+                  <Text style={styles.homeSearchEmpty}>
+                    {homeSearchLoading ? 'Loading services...' : 'No matching services found'}
+                  </Text>
+                )}
+              </View>
+            )}
           </View>
         </Animated.View>
 
-          <View style={styles.mainContent}>
+          <View style={[styles.mainContent, searchQuery.trim() ? {
+            marginTop: 150 + Math.max(1, matchingHomeServices.length) * 56 + 16,
+          } : null]}>
           <View style={styles.enhancedNavigationSection}>
             {/* Quick Stats */}
             <View style={styles.quickStats}>
@@ -1104,6 +1155,45 @@ const styles = StyleSheet.create({
     padding: 4,
     backgroundColor: '#e2e8f0',
     borderRadius: 12,
+  },
+  homeSearchResults: {
+    marginTop: 8,
+    backgroundColor: '#ffffff',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 14,
+    overflow: 'hidden',
+    elevation: 3,
+  },
+  homeSearchResult: {
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  homeSearchResultText: {
+    flex: 1,
+    marginRight: 12,
+  },
+  homeSearchResultTitle: {
+    color: '#0f172a',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  homeSearchResultMeta: {
+    marginTop: 3,
+    color: '#64748b',
+    fontSize: 12,
+  },
+  homeSearchEmpty: {
+    paddingHorizontal: 14,
+    paddingVertical: 16,
+    color: '#64748b',
+    fontSize: 14,
   },
 
   // Enhanced Main Content

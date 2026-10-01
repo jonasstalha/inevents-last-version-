@@ -27,7 +27,7 @@ export default function WelcomeScreen() {
     } else if (user?.role === 'artist') {
       router.replace('/(artist)');
     } else {
-      router.replace('/(client)/search');
+      router.replace('/(client)');
     }
   }, [router, user?.role]);
 
