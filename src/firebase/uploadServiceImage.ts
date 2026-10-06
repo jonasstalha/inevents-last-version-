@@ -3,6 +3,7 @@ import { getAuth } from 'firebase/auth';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import app, { storage } from './firebaseConfig';
 import { Platform } from 'react-native';
+import { compressServiceImage } from './mediaCompression';
 
 /**
  * Upload a single image URI to Firebase Storage and return its download URL.
@@ -21,6 +22,8 @@ export const uploadServiceImage = async (
   if (currentUser.uid !== userId) console.warn('[uploadServiceImage] userId mismatch');
 
   try {
+    const uploadUri = await compressServiceImage(uri);
+
     // Generate filename with timestamp + random suffix + extension
     const guessedName = uri.split('/').pop() || `${Date.now()}`;
     const extMatch = guessedName.match(/\.([a-zA-Z0-9]+)$/);
@@ -35,7 +38,7 @@ export const uploadServiceImage = async (
     let blob: Blob | null = null;
     try {
       console.log('[uploadServiceImage] attempting fetch -> blob for uri');
-      const resp = await fetch(uri);
+      const resp = await fetch(uploadUri);
       blob = await resp.blob();
       console.log('[uploadServiceImage] fetched blob', { size: (blob as any)?.size });
     } catch (fetchErr) {
@@ -44,10 +47,10 @@ export const uploadServiceImage = async (
 
     // Fallback: read file as base64 and convert to blob using data: URI
     if (!blob) {
-      console.log('[uploadServiceImage] using FileSystem fallback for uri:', uri, Platform.OS);
-      const info = await FileSystem.getInfoAsync(uri, { size: false });
+      console.log('[uploadServiceImage] using FileSystem fallback for uri:', uploadUri, Platform.OS);
+      const info = await FileSystem.getInfoAsync(uploadUri, { size: false });
       if (!info.exists) throw new Error('File does not exist: ' + uri);
-      const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+      const base64 = await FileSystem.readAsStringAsync(uploadUri, { encoding: FileSystem.EncodingType.Base64 });
       const dataUrl = `data:image/jpeg;base64,${base64}`;
       const resp = await fetch(dataUrl);
       blob = await resp.blob();

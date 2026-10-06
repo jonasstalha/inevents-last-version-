@@ -1,5 +1,5 @@
 import { Award, Heart, MapPin } from "lucide-react-native";
-import React from "react";
+import React, { useState } from "react";
 import { Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { Artist } from "../../models/types";
 import { Card } from "../common/Card";
@@ -17,19 +17,28 @@ export const ArtistCard: React.FC<ArtistCardProps> = ({
   onSave,
   isSaved = false,
 }) => {
+  const profileImage = artist.profileImage?.trim() || "";
+  const [failedImageUri, setFailedImageUri] = useState<string | null>(null);
+  const showProfileImage = profileImage.length > 0 && failedImageUri !== profileImage;
+
   return (
     <TouchableOpacity onPress={() => onPress(artist.id)} activeOpacity={0.9}>
       <Card variant="elevated" style={styles.container}>
         <View style={styles.header}>
           <View style={styles.avatarContainer}>
-            <Image
-              source={{
-                uri:
-                  artist.profileImage ||
-                  "https://images.pexels.com/photos/614810/pexels-photo-614810.jpeg?auto=compress&cs=tinysrgb&w=1260&h=750&dpr=1",
-              }}
-              style={styles.avatar}
-            />
+            {showProfileImage ? (
+              <Image
+                source={{ uri: profileImage }}
+                style={styles.avatar}
+                onError={() => setFailedImageUri(profileImage)}
+              />
+            ) : (
+              <View style={[styles.avatar, styles.avatarPlaceholder]}>
+                <Text style={styles.avatarInitial}>
+                  {artist.name?.trim().charAt(0).toUpperCase() || "?"}
+                </Text>
+              </View>
+            )}
             {artist.featured && (
               <View style={styles.verifiedBadge}>
                 <Award size={12} color="#fff" />
@@ -122,6 +131,16 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     borderWidth: 2,
     borderColor: "#f3f4f6",
+  },
+  avatarPlaceholder: {
+    backgroundColor: "#eef0ff",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarInitial: {
+    color: "#5B5BD6",
+    fontSize: 24,
+    fontWeight: "700",
   },
   verifiedBadge: {
     position: "absolute",

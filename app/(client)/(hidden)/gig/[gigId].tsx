@@ -1,9 +1,9 @@
 import { fetchArtistById } from "@/src/firebase/artistsService";
 import { recordCouponUsage } from "@/src/firebase/couponService";
 import {
-  fetchAllServicesFromFirebase,
   fetchServiceByIdFromFirebase,
 } from "@/src/firebase/fetchAllServices";
+import { searchMarketplace } from "@/src/firebase/marketplaceSearchService";
 import { storage } from "@/src/firebase/firebaseConfig";
 import { createOrder } from "@/src/firebase/orderService";
 import { validatePromoCode } from "@/src/firebase/promoService";
@@ -124,8 +124,9 @@ function ServiceVideo({ uri, style }: { uri: string; style: any }) {
 }
 
 export default function ServiceDetailScreen() {
-  const { gigId } = useLocalSearchParams();
+  const { gigId, userId: ownerIdParam } = useLocalSearchParams();
   const serviceId = Array.isArray(gigId) ? gigId[0] : gigId;
+  const ownerId = Array.isArray(ownerIdParam) ? ownerIdParam[0] : ownerIdParam;
   const hasInvalidServiceId =
     !serviceId ||
     serviceId === "gigId" ||
@@ -136,6 +137,7 @@ export default function ServiceDetailScreen() {
   const insets = useSafeAreaInsets();
   const [selectedImage, setSelectedImage] = useState(0);
   const mediaListRef = useRef<FlatList<MediaItem>>(null);
+  const previewGalleryRef = useRef<FlatList<MediaItem>>(null);
   const [serviceQuantities, setServiceQuantities] = useState<{
     [key: string]: number;
   }>({
@@ -189,6 +191,7 @@ export default function ServiceDetailScreen() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [showFullScreenPreview, setShowFullScreenPreview] = useState(false);
+  const [previewSessionKey, setPreviewSessionKey] = useState(0);
   const [previewMedia, setPreviewMedia] = useState<{
     type: "image" | "video";
     uri: string;
@@ -197,8 +200,11 @@ export default function ServiceDetailScreen() {
   const scrollY = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
-  const handleImagePress = (media: MediaItem, index: number) => {
-    setPreviewMedia({ type: media.type, uri: media.uri, index });
+  const handleImagePress = (media: MediaItem) => {
+    const imageIndex = imageItems.findIndex((image) => image.uri === media.uri);
+    if (imageIndex < 0) return;
+    setPreviewMedia({ type: "image", uri: media.uri, index: imageIndex });
+    setPreviewSessionKey((key) => key + 1);
     setShowFullScreenPreview(true);
   };
 
@@ -232,7 +238,10 @@ export default function ServiceDetailScreen() {
 
       const redirectPayload = {
         pathname: "/(client)/(hidden)/gig/[gigId]",
-        params: { gigId: String(gigId) },
+        params: {
+          gigId: String(gigId),
+          ...(ownerId || serviceData?.userId ? { userId: String(ownerId || serviceData.userId) } : {}),
+        },
       };
 
       await AsyncStorage.multiSet([
@@ -318,7 +327,7 @@ export default function ServiceDetailScreen() {
       try {
         setIsLoading(true);
         // Fetch service data
-        const service = await fetchServiceByIdFromFirebase(serviceId);
+        const service = await fetchServiceByIdFromFirebase(serviceId, ownerId);
 
         const resolveStorageUrl = async (uri?: string | null) => {
           if (!uri) return null;
@@ -410,73 +419,28 @@ export default function ServiceDetailScreen() {
 
         void (async () => {
           try {
-            const allServices = await fetchAllServicesFromFirebase();
-            const normalizeValues = (value: any): string[] => {
-              const values = Array.isArray(value)
-                ? value
-                : typeof value === "string"
-                  ? value.split(",")
-                  : [];
-              return values
-                .map((item) => String(item).trim().toLowerCase())
-                .filter(Boolean);
-            };
-            const getCategoryValues = (serviceValue: any): string[] => [
-              ...normalizeValues(serviceValue.category),
-              ...normalizeValues(serviceValue.serviceCategory),
-              ...normalizeValues(serviceValue.categoryName),
-              ...normalizeValues(serviceValue.categories),
-            ];
-            const currentCategories = new Set(getCategoryValues(serviceAny));
-
-            if (currentCategories.size === 0) {
+            const category = String(serviceAny.category || serviceAny.categoryName || '').trim();
+            if (!category) {
               setSimilarServices([]);
               return;
             }
 
-            const rankedServices = allServices
-              .filter(
-                (candidate: any) =>
-                  (candidate.id !== serviceId ||
-                    candidate.userId !== serviceAny.userId) &&
-                  getCategoryValues(candidate).some((category) =>
-                    currentCategories.has(category),
-                  ),
-              )
-              .sort((first: any, second: any) => {
-                const firstRating = Number(first.rating) || 0;
-                const secondRating = Number(second.rating) || 0;
-                if (secondRating !== firstRating) {
-                  return secondRating - firstRating;
-                }
-                return String(first.title || "").localeCompare(
-                  String(second.title || ""),
-                );
-              });
-
-            const recommendations = await Promise.all(
-              rankedServices.slice(0, 5).map(async (candidate: any) => {
-                const candidateImage =
-                  candidate.cover ||
-                  candidate.image ||
-                  candidate.imageUrl ||
-                  (Array.isArray(candidate.images)
-                    ? candidate.images[0]
-                    : null);
-                return {
-                  ...candidate,
-                  previewImage:
-                    (await resolveStorageUrl(candidateImage)) ||
-                    DEFAULT_SERVICE_IMAGE,
-                };
-              }),
-            );
+            const response = await searchMarketplace<any>({
+              kind: 'services',
+              pageSize: 5,
+              filters: { category },
+              exclude: {
+                serviceId: String(serviceId),
+                userId: String(serviceAny.userId || ownerId || ''),
+              },
+            });
+            const recommendations = await Promise.all(response.results.map(async (candidate) => ({
+              ...candidate,
+              previewImage: (await resolveStorageUrl(candidate.image)) || DEFAULT_SERVICE_IMAGE,
+            })));
             setSimilarServices(recommendations);
           } catch (similarServicesError) {
-            console.warn(
-              "Failed to load similar services:",
-              similarServicesError,
-            );
+            console.warn('Failed to load similar services:', similarServicesError);
             setSimilarServices([]);
           }
         })();
@@ -1259,7 +1223,6 @@ export default function ServiceDetailScreen() {
       <View style={styles.loadingContainer}>
         <View style={styles.loadingCard}>
           <ActivityIndicator size="large" color={COLORS.primary} />
-          <Text style={styles.loadingText}>Loading service details…</Text>
         </View>
       </View>
     );
@@ -1375,7 +1338,7 @@ export default function ServiceDetailScreen() {
                     ) : (
                       <TouchableOpacity
                         activeOpacity={0.95}
-                        onPress={() => handleImagePress(item, index)}
+                        onPress={() => handleImagePress(item)}
                       >
                         <CachedImage
                           source={item.uri}
@@ -1391,6 +1354,7 @@ export default function ServiceDetailScreen() {
                   </View>
                 )}
                 onMomentumScrollEnd={(event) => {
+                  if (previewMedia?.type !== "image") return;
                   const nextIndex = Math.round(
                     event.nativeEvent.contentOffset.x / screenWidth,
                   );
@@ -1941,7 +1905,10 @@ export default function ServiceDetailScreen() {
                           onPress={() =>
                             router.replace({
                               pathname: "/(client)/(hidden)/gig/[gigId]",
-                              params: { gigId: String(similarService.id) },
+                              params: {
+                                gigId: String(similarService.id),
+                                userId: String(similarService.userId),
+                              },
                             })
                           }
                         >
@@ -2560,7 +2527,12 @@ export default function ServiceDetailScreen() {
           onRequestClose={handleClosePreview}
         >
           <View style={styles.fullScreenModal}>
-            <View style={styles.fullScreenHeader}>
+            <View
+              style={[
+                styles.fullScreenHeader,
+                { height: insets.top + 64, paddingBottom: 8 },
+              ]}
+            >
               <TouchableOpacity
                 activeOpacity={0.7}
                 onPress={handleClosePreview}
@@ -2568,99 +2540,68 @@ export default function ServiceDetailScreen() {
               >
                 <Ionicons name="close" size={26} color="#fff" />
               </TouchableOpacity>
-              {previewMedia?.type === "image" && (
+              {previewMedia?.type === "image" && imageItems.length > 0 && (
                 <Text style={styles.mediaCounter}>
-                  {previewMedia.index + 1} / {imageItems.length}
+                  {(previewMedia?.index ?? 0) + 1} / {imageItems.length}
                 </Text>
               )}
             </View>
 
-            <View style={styles.fullScreenContent}>
-              {previewMedia?.type === "image" && (
-                <CachedImage
-                  source={previewMedia.uri}
-                  style={styles.fullScreenImage}
-                  contentFit="contain"
-                  cachePolicy="memory-disk"
-                  priority="high"
-                  transition={150}
-                  recyclingKey={previewMedia.uri}
-                />
-              )}
-
-              {previewMedia?.type === "video" && (
-                <ServiceVideo
-                  uri={previewMedia.uri}
-                  style={styles.fullScreenVideo}
-                />
-              )}
-            </View>
-
-            {previewMedia?.type === "image" &&
-              imageItems.length > 1 && (
-                <View style={styles.imageNavigation}>
-                  <TouchableOpacity
-                    activeOpacity={0.7}
-                    onPress={() => {
-                      const newIndex = Math.max(
-                        0,
-                        (previewMedia.index || 0) - 1,
-                      );
-                      setPreviewMedia({
-                        type: "image",
-                        uri: imageItems[newIndex].uri,
-                        index: newIndex,
-                      });
-                    }}
-                    style={[
-                      styles.navButton,
-                      (previewMedia.index || 0) === 0 &&
-                        styles.navButtonDisabled,
-                    ]}
-                    disabled={(previewMedia.index || 0) === 0}
-                  >
-                    <Ionicons
-                      name="chevron-back"
-                      size={22}
-                      color={(previewMedia.index || 0) === 0 ? "#666" : "#fff"}
+            {previewMedia?.type === "image" && imageItems.length > 0 && (
+              <FlatList
+                key={previewSessionKey}
+                style={styles.fullScreenContent}
+                data={imageItems}
+                horizontal
+                pagingEnabled
+                initialScrollIndex={Math.min(previewMedia.index, imageItems.length - 1)}
+                showsHorizontalScrollIndicator={false}
+                bounces={false}
+                decelerationRate="fast"
+                keyExtractor={(item, index) => `${item.uri}:${index}`}
+                getItemLayout={(_, index) => ({
+                  length: screenWidth,
+                  offset: screenWidth * index,
+                  index,
+                })}
+                onMomentumScrollEnd={(event) => {
+                  const nextIndex = Math.round(
+                    event.nativeEvent.contentOffset.x / screenWidth,
+                  );
+                  const image = imageItems[nextIndex];
+                  if (!image || nextIndex === previewMedia.index) return;
+                  setPreviewMedia({
+                    type: "image",
+                    uri: image.uri,
+                    index: nextIndex,
+                  });
+                }}
+                renderItem={({ item }) => (
+                  <View style={styles.fullScreenImagePage}>
+                    <CachedImage
+                      source={item.uri}
+                      style={[
+                        styles.fullScreenImage,
+                        { height: Math.max(200, screenHeight - insets.top - insets.bottom - 144) },
+                      ]}
+                      contentFit="contain"
+                      cachePolicy="memory-disk"
+                      priority="high"
+                      transition={150}
+                      recyclingKey={item.uri}
                     />
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    activeOpacity={0.7}
-                    onPress={() => {
-                      const newIndex = Math.min(
-                        imageItems.length - 1,
-                        (previewMedia.index || 0) + 1,
-                      );
-                      setPreviewMedia({
-                        type: "image",
-                        uri: imageItems[newIndex].uri,
-                        index: newIndex,
-                      });
-                    }}
-                    style={[
-                      styles.navButton,
-                      (previewMedia.index || 0) ===
-                        imageItems.length - 1 &&
-                        styles.navButtonDisabled,
-                    ]}
-                    disabled={
-                      (previewMedia.index || 0) === imageItems.length - 1
-                    }
-                  >
-                    <Ionicons
-                      name="chevron-forward"
-                      size={22}
-                      color={
-                        (previewMedia.index || 0) === imageItems.length - 1
-                          ? "#666"
-                          : "#fff"
-                      }
-                    />
-                  </TouchableOpacity>
-                </View>
-              )}
+                  </View>
+                )}
+                onScrollToIndexFailed={({ index }) => {
+                  requestAnimationFrame(() => {
+                    // The fixed item layout lets us safely retry after initial layout.
+                    const list = previewGalleryRef.current;
+                    list?.scrollToOffset({ offset: index * screenWidth, animated: false });
+                  });
+                }}
+                ref={previewGalleryRef}
+              />
+            )}
           </View>
         </Modal>
       </KeyboardAvoidingView>
@@ -3706,22 +3647,17 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   loadingCard: {
-    backgroundColor: COLORS.surface,
-    paddingHorizontal: 32,
-    paddingVertical: 28,
-    borderRadius: RADIUS.lg,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: "rgba(255,255,255,0.7)",
     alignItems: "center",
+    justifyContent: "center",
     shadowColor: COLORS.shadow,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    elevation: 3,
-  },
-  loadingText: {
-    marginTop: 14,
-    fontSize: 14,
-    color: COLORS.textMuted,
-    fontWeight: "500",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    elevation: 4,
   },
   errorContainer: {
     flex: 1,
@@ -4061,19 +3997,15 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
+  fullScreenImagePage: {
+    width: screenWidth,
+    height: screenHeight,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   fullScreenImage: {
     width: screenWidth,
-    height: screenHeight * 0.85 + 30,
-  },
-  fullScreenVideo: {
-    width: screenWidth,
-    height: screenHeight * 0.8 + 30,
-  },
-  fullScreenVideoContainer: {
-    width: screenWidth,
-    height: screenHeight * 0.8 + 30,
-    justifyContent: "center",
-    alignItems: "center",
+    maxHeight: screenHeight,
   },
   playButton: {
     position: "absolute",
@@ -4083,26 +4015,6 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(99, 102, 241, 0.85)",
     alignItems: "center",
     justifyContent: "center",
-  },
-  imageNavigation: {
-    position: "absolute",
-    bottom: 80,
-    left: 0,
-    right: 0,
-    flexDirection: "row",
-    justifyContent: "space-between",
-    paddingHorizontal: 30,
-  },
-  navButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: "rgba(255,255,255,0.15)",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  navButtonDisabled: {
-    backgroundColor: "rgba(255,255,255,0.05)",
   },
 
   // ─── Location picker ────────────────────────────────────

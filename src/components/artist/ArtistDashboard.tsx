@@ -35,7 +35,7 @@ const ArtistMobileApp = () => {
     }
     
     // If a serviceId is provided in params, attempt to load it for editing
-    if (params.serviceId) {
+    if (params.serviceId && String(params.editMode || '') === 'true') {
       void loadServiceForEditing(String(params.serviceId));
     }
   }, [params]);
@@ -192,7 +192,7 @@ const ArtistMobileApp = () => {
       // Try fetching the specific service doc across users
       let serviceToEdit: any = null;
       try {
-        serviceToEdit = await fetchServiceByIdFromFirebase(serviceId);
+        serviceToEdit = await fetchServiceByIdFromFirebase(serviceId, currentUser.uid);
       } catch (err) {
         console.warn('Service not found via fetchServiceByIdFromFirebase, falling back to artist-owned list lookup', err);
         const services = await fetchServicesByArtistId(currentUser.uid);
@@ -481,32 +481,26 @@ const ArtistMobileApp = () => {
           setIsUploadingImages(false);
         }
         console.log('Attempting to add service to Firebase with uploaded images:', serviceData);
-        Alert.alert('Debug', 'Attempting to add service to Firebase. Check console for details.');
         result = await addServiceToFirebase(currentUser.uid, serviceData, serviceIdToUse);
       } else {
         console.log('Attempting to add service to Firebase:', serviceData);
-        Alert.alert('Debug', 'Attempting to add service to Firebase. Check console for details.');
         result = await addServiceToFirebase(currentUser.uid, serviceData);
       }
       console.log('Service added to Firebase result:', result);
       Alert.alert('Success', 'Service added to Firebase!');
-      // Fetch all services from Firebase and update local gigs state
-      const allGigs = await fetchServicesByArtistId(currentUser.uid);
-      allGigs.forEach(gig => delete gig.orders); // Remove orders if present for compatibility
-      gigs.forEach(g => deleteGig(g.id));
-      allGigs.forEach(gig => addGig({
-        artistId: gig.artistId,
-        title: gig.title,
-        description: gig.description,
-        basePrice: gig.basePrice,
-        images: gig.images,
-        category: gig.category,
-        options: gig.options,
-        location: gig.location,
-        rating: gig.rating,
-        reviewCount: gig.reviewCount,
-        createdAt: gig.createdAt,
-      }));
+      addGig({
+        artistId: currentUser.uid,
+        title: result?.title || serviceData.title,
+        description: result?.description || serviceData.description,
+        basePrice: result?.basePrice ?? serviceData.basePrice,
+        images: result?.images || serviceData.images,
+        category: result?.category || serviceData.category,
+        options: result?.options || serviceData.options,
+        location: result?.location || serviceData.location,
+        rating: result?.rating ?? serviceData.rating,
+        reviewCount: result?.reviewCount ?? serviceData.reviewCount,
+        createdAt: new Date(),
+      });
       deductCredits(5);
       setServiceSuccess('Service added successfully!');
       setNewService({

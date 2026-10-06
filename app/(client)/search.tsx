@@ -45,6 +45,7 @@ import {
   Animated,
   FlatList,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   RefreshControl,
@@ -54,6 +55,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   View,
 } from "react-native";
 import * as Animatable from "react-native-animatable";
@@ -64,10 +66,14 @@ import { ArtistCard } from "@/src/components/artist/ArtistCard";
 import { Theme } from "@/src/constants/theme";
 import { useApp } from "@/src/context/AppContext";
 import { useAuth } from "@/src/context/AuthContext";
-import { fetchArtistsFromFirebase } from "@/src/firebase/artistsService";
-import { fetchServicesWithPaginationFromFirebase } from "@/src/firebase/fetchServicesWithPagination";
+import {
+  MarketplaceArtistSummary,
+  MarketplaceCursor,
+  MarketplaceFilters,
+  MarketplaceServiceSummary,
+  searchMarketplace,
+} from "@/src/firebase/marketplaceSearchService";
 import { Artist } from "@/src/models/types";
-import { useMarketplaceStore } from "../../stores/useMarketplaceStore";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 interface Category {
@@ -82,8 +88,8 @@ interface FeaturedService {
 }
 
 // ─── Constants ───────────────────────────────────────────────────────────────
-const INITIAL_PAGE_SIZE = 7;
-const NEXT_PAGE_SIZE = 5;
+const MARKETPLACE_PAGE_SIZE = 20;
+const MARKETPLACE_SERVICE_PAGE_SIZE = 7;
 
 const categories: Category[] = [
   { id: "mariage", name: "Mariage", icon: "heart" },
@@ -100,6 +106,37 @@ const categories: Category[] = [
   { id: "decoration", name: "Decoration", icon: "award" },
   { id: "buffet", name: "Buffet", icon: "coffee" },
 ];
+
+function mergeUniqueById<T>(
+  current: T[],
+  incoming: T[],
+  getId: (item: T) => string,
+): T[] {
+  const seen = new Set(current.map(getId));
+  return [...current, ...incoming.filter((item) => {
+    const key = getId(item);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  })];
+}
+
+const toArtist = (summary: MarketplaceArtistSummary): Artist => ({
+  id: summary.id,
+  email: '',
+  name: summary.name,
+  role: 'artist',
+  profileImage: summary.profileImage,
+  bio: summary.bio,
+  storeId: summary.storeId,
+  storeName: summary.name,
+  rating: summary.rating,
+  categories: summary.categories,
+  location: summary.location,
+  featured: summary.featured,
+  specialization: summary.specialization,
+  createdAt: new Date(summary.createdAtTimestamp || 0),
+});
 
 const CARD_ACCENT_COLORS = ["#4f46e5", "#667eea", "#64748b"];
 
@@ -122,76 +159,6 @@ const getIconByName = (iconName: string) => {
     "file-text": faFileText,
   };
   return iconMap[iconName] || faHeart;
-};
-
-// ─── Transform helper ────────────────────────────────────────────────────────
-const getMainItemsTotal = (gig: any) => {
-  if (!Array.isArray(gig?.items) || gig.items.length === 0) {
-    return Number(gig?.basePrice ?? gig?.price ?? 500) || 500;
-  }
-
-  const total = gig.items.reduce((sum: number, item: any) => {
-    const itemPrice = Number(item?.price ?? 0);
-    return sum + (Number.isFinite(itemPrice) ? itemPrice : 0);
-  }, 0);
-
-  return total > 0 ? total : Number(gig?.basePrice ?? gig?.price ?? 500) || 500;
-};
-
-const getServiceTimestamp = (value: any): number => {
-  if (!value) return 0;
-  if (typeof value.toMillis === "function") return value.toMillis();
-  if (typeof value.seconds === "number") {
-    return value.seconds * 1000 + Math.floor((value.nanoseconds || 0) / 1000000);
-  }
-  if (value instanceof Date) return value.getTime();
-  if (typeof value === "number") return value;
-  if (typeof value === "string") {
-    const parsed = Date.parse(value);
-    return Number.isNaN(parsed) ? 0 : parsed;
-  }
-  return 0;
-};
-
-const sortServicesByNewest = (serviceList: any[]) =>
-  [...serviceList].sort(
-    (first, second) =>
-      getServiceTimestamp(second.createdAt) - getServiceTimestamp(first.createdAt),
-  );
-
-const transformGigData = (gig: any) => {
-  const totalRating = gig.totalRating || 0;
-  const totalRaters = gig.totalRaters || 0;
-  const rating = totalRaters > 0 ? totalRating / totalRaters : 0;
-  const displayPrice = getMainItemsTotal(gig);
-  return {
-    id: gig.id,
-    userId: gig.userId,
-    title: gig.title,
-    description: gig.description || gig.location || "",
-    image:
-      gig.cover ||
-      gig.image ||
-      (Array.isArray(gig.images) && gig.images.length > 0
-        ? gig.images[0]
-        : null),
-    category: gig.category || "",
-    providerName:
-      gig.artistName || gig.userName || gig.providerName || "Service Provider",
-    providerImage:
-      gig.providerImage ||
-      gig.profileImage ||
-      gig.artistProfileImage ||
-      gig.avatar ||
-      "",
-    city: gig.city || gig.location || "",
-    location: gig.location || gig.city || "",
-    basePrice: displayPrice,
-    rating,
-    totalRating,
-    totalRaters,
-    ordersCount: gig.ordersCount || 0,
-  };
 };
 
 // ─── Skeleton Card ──────────────────────────────────────────────────────────
@@ -313,9 +280,9 @@ const CachedServiceImage = React.memo(
 );
 
 interface ServiceCardProps {
-  service: ReturnType<typeof transformGigData>;
-  onPress: (gigId: string) => void;
-  onShare: (service: ReturnType<typeof transformGigData>) => void;
+  service: MarketplaceServiceSummary;
+  onPress: (service: MarketplaceServiceSummary) => void;
+  onShare: (service: MarketplaceServiceSummary) => void;
   index: number;
 }
 
@@ -323,9 +290,16 @@ const ServiceCard = React.memo(
   ({ service, onPress, onShare, index }: ServiceCardProps) => {
     const scaleAnim = useRef(new Animated.Value(1)).current;
     const accentColor = CARD_ACCENT_COLORS[index % CARD_ACCENT_COLORS.length];
-    const totalRaters = service.totalRaters || 0;
-    const ratingText =
-      totalRaters > 0 ? (service.totalRating / totalRaters).toFixed(1) : "New";
+    const ratingCount = Number(service.ratingCount ?? service.totalRaters) || 0;
+    const storedRating = Number(service.rating);
+    const totalRating = Number(service.totalRating);
+    const averageRating =
+      Number.isFinite(storedRating) && storedRating >= 0
+        ? storedRating
+        : ratingCount > 0 && Number.isFinite(totalRating)
+          ? totalRating / ratingCount
+          : 0;
+    const ratingText = averageRating.toFixed(1);
     const ordersCount = service.ordersCount || 0;
 
     const handlePressIn = useCallback(() => {
@@ -350,7 +324,7 @@ const ServiceCard = React.memo(
       <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
         <TouchableOpacity
           style={styles.serviceCard}
-          onPress={() => onPress(service.id)}
+          onPress={() => onPress(service)}
           onPressIn={handlePressIn}
           onPressOut={handlePressOut}
           activeOpacity={1}
@@ -448,7 +422,7 @@ const ServiceCard = React.memo(
 
                 <TouchableOpacity
                   style={[styles.viewButton, { backgroundColor: accentColor }]}
-                  onPress={() => onPress(service.id)}
+                  onPress={() => onPress(service)}
                 >
                   <Text style={styles.viewButtonText}>Voir</Text>
                   <FontAwesomeIcon
@@ -849,36 +823,37 @@ const storyStyles = StyleSheet.create({
 // ─── Main Screen ─────────────────────────────────────────────────────────────
 export default function SearchScreen() {
   const { saveArtist, unsaveArtist, isArtistSaved } = useApp();
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useAuth();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
-  const { setServices } = useMarketplaceStore();
 
   // Artists state
   const [artists, setArtists] = useState<Artist[]>([]);
-  const [artistsLoading, setArtistsLoading] = useState(false);
 
   // Services state
-  const [services, setLocalServices] = useState<any[]>([]);
+  const [services, setLocalServices] = useState<MarketplaceServiceSummary[]>([]);
 
-  // Pagination refs — never cause re-renders
-  const lastDocRef = useRef<any>(null);
+  // Search requests are not cancellable through Callable Functions; ignore stale generations.
+  const requestGenerationRef = useRef(0);
+  const cursorRef = useRef<MarketplaceCursor | null>(null);
   const hasMoreRef = useRef(true);
   const loadingMoreRef = useRef(false);
-  const prefetchLock = useRef(false);
 
-  // Pagination visible state (only used for footer/UI)
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMoreDisplay, setHasMoreDisplay] = useState(true);
+  const [serviceTotalHits, setServiceTotalHits] = useState(0);
+  const [artistTotalHits, setArtistTotalHits] = useState(0);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [paginationError, setPaginationError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   // Search & filter state
   const [searchQuery, setSearchQuery] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [activeTab, setActiveTab] = useState("services");
-  const [filteredArtists, setFilteredArtists] = useState<Artist[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
   // Filter modal state
@@ -895,13 +870,11 @@ export default function SearchScreen() {
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
   const storyTemplateRef = useRef<any>(null);
 
-  const scrollY = useRef(new Animated.Value(0)).current;
-
   // ── Build filter object ───────────────────────────────────────────────────
   const activeFilters = useMemo(
     () => ({
-      priceMin: priceMin ? parseFloat(priceMin) : undefined,
-      priceMax: priceMax ? parseFloat(priceMax) : undefined,
+      priceMin: priceMin && Number.isFinite(Number(priceMin)) ? Number(priceMin) : undefined,
+      priceMax: priceMax && Number.isFinite(Number(priceMax)) ? Number(priceMax) : undefined,
       minRating: minRating > 0 ? minRating : undefined,
       region: selectedCity || undefined,
       category: selectedCategory !== "All" ? selectedCategory : undefined,
@@ -909,195 +882,153 @@ export default function SearchScreen() {
     [priceMin, priceMax, minRating, selectedCity, selectedCategory],
   );
 
-  const filteredGigs = useMemo(() => {
-    let results = services;
+  const serviceResults = services;
+  const artistResults = artists;
 
-    if (selectedCategory !== "All") {
-      const selectedCategoryLower = selectedCategory.toLowerCase();
-      results = results.filter((gig: any) =>
-        (gig.category || gig.title || gig.description || "")
-          .toLowerCase()
-          .includes(selectedCategoryLower),
-      );
-    }
-
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      results = results.filter((gig: any) => {
-        const combinedFields = [
-          gig.title,
-          gig.description,
-          gig.category,
-          gig.providerName,
-          gig.artistName,
-          gig.location,
-          gig.city,
-        ]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase();
-        return combinedFields.includes(q);
-      });
-    }
-
-    return results;
-  }, [services, searchQuery, selectedCategory]);
-
-  const transformedGigs = useMemo(
-    () => filteredGigs.map(transformGigData),
-    [filteredGigs],
-  );
-
-  // ── Fetch artists once ────────────────────────────────────────────────────
+  // ── Query the active marketplace tab ──────────────────────────────────────
   useEffect(() => {
-    setArtistsLoading(true);
-    fetchArtistsFromFirebase()
-      .then(setArtists)
-      .catch(() => setArtists([]))
-      .finally(() => setArtistsLoading(false));
-  }, []);
-
-  // ── Initial fetch ─────────────────────────────────────────────────────────
-  useEffect(() => {
-    const init = async () => {
+    const generation = ++requestGenerationRef.current;
+    if (authLoading) {
       setIsLoading(true);
+      return;
+    }
+
+    const kind = activeTab === 'artists' ? 'artists' : 'services';
+    const filters: MarketplaceFilters = kind === 'services'
+      ? activeFilters
+      : { category: activeFilters.category };
+
+    cursorRef.current = null;
+    hasMoreRef.current = false;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+    setHasMoreDisplay(false);
+    setPaginationError(null);
+    setSearchError(null);
+    setIsLoading(true);
+    if (kind === 'services') {
+      setLocalServices([]);
+      setServiceTotalHits(0);
+    } else {
+      setArtists([]);
+      setArtistTotalHits(0);
+    }
+
+    const timeout = setTimeout(async () => {
       try {
-        const result = await fetchServicesWithPaginationFromFirebase(
-          INITIAL_PAGE_SIZE,
-          null,
-          activeFilters,
-        );
-        lastDocRef.current = result.lastDoc;
-        hasMoreRef.current = result.hasMore;
-        setHasMoreDisplay(result.hasMore);
-        const newestFirst = sortServicesByNewest(result.services);
-        setLocalServices(newestFirst);
-        setServices(newestFirst);
-      } catch (e) {
-        console.error("Init fetch error:", e);
-        hasMoreRef.current = false;
-        setHasMoreDisplay(false);
+        if (kind === 'services') {
+          const response = await searchMarketplace<MarketplaceServiceSummary>({
+            kind,
+            query: searchQuery,
+            cursor: null,
+            pageSize: MARKETPLACE_SERVICE_PAGE_SIZE,
+            filters,
+          });
+          if (generation !== requestGenerationRef.current) return;
+          setLocalServices(response.results);
+          setServiceTotalHits(response.totalHits);
+          cursorRef.current = response.nextCursor;
+          hasMoreRef.current = response.hasMore;
+          setHasMoreDisplay(response.hasMore);
+        } else {
+          const response = await searchMarketplace<MarketplaceArtistSummary>({
+            kind,
+            query: searchQuery,
+            cursor: null,
+            pageSize: MARKETPLACE_PAGE_SIZE,
+            filters,
+          });
+          if (generation !== requestGenerationRef.current) return;
+          setArtists(response.results.map(toArtist));
+          setArtistTotalHits(response.totalHits);
+          cursorRef.current = response.nextCursor;
+          hasMoreRef.current = response.hasMore;
+          setHasMoreDisplay(response.hasMore);
+        }
+      } catch (error) {
+        if (generation !== requestGenerationRef.current) return;
+        console.error('Marketplace search failed:', error);
+        setSearchError('Could not load results. Check your connection and try again.');
       } finally {
-        setIsLoading(false);
+        if (generation === requestGenerationRef.current) {
+          setIsLoading(false);
+          setRefreshing(false);
+        }
       }
-    };
-    init();
-    // Only re-run when filters actually change
-  }, [activeFilters]);
-
-  useEffect(() => {
-    const timeout = setTimeout(() => {
-      let artistResults = [...artists];
-
-      if (selectedCategory !== "All") {
-        artistResults = artistResults.filter((a) =>
-          a.categories?.some(
-            (c) => c.toLowerCase() === selectedCategory.toLowerCase(),
-          ),
-        );
-      }
-
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        artistResults = artistResults.filter(
-          (a) =>
-            (a.name && a.name.toLowerCase().includes(q)) ||
-            (a.bio && a.bio.toLowerCase().includes(q)),
-        );
-      }
-
-      setFilteredArtists(artistResults);
-    }, 300);
+    }, searchQuery.trim() ? 250 : 0);
 
     return () => clearTimeout(timeout);
-  }, [searchQuery, selectedCategory, artists]);
+  }, [activeTab, activeFilters, authLoading, retryCount, searchQuery]);
 
-  // ── Load more (used by both prefetch + onEndReached) ────────────────────
   const loadMore = useCallback(async () => {
-    if (loadingMoreRef.current || !hasMoreRef.current || !lastDocRef.current)
-      return;
+    if (loadingMoreRef.current || !hasMoreRef.current || !cursorRef.current) return;
+
+    const generation = requestGenerationRef.current;
+    const kind = activeTab === 'artists' ? 'artists' : 'services';
+    const cursor = cursorRef.current;
+    const filters: MarketplaceFilters = kind === 'services'
+      ? activeFilters
+      : { category: activeFilters.category };
 
     loadingMoreRef.current = true;
     setLoadingMore(true);
+    setPaginationError(null);
 
     try {
-      const result = await fetchServicesWithPaginationFromFirebase(
-        NEXT_PAGE_SIZE,
-        lastDocRef.current,
-        activeFilters,
-      );
-
-      if (result.services.length > 0) {
-        const merged = sortServicesByNewest([...services, ...result.services]);
-        lastDocRef.current = result.lastDoc;
-        hasMoreRef.current = result.hasMore;
-        setHasMoreDisplay(result.hasMore);
-        setLocalServices(merged);
-        setServices(merged);
+      if (kind === 'services') {
+        const response = await searchMarketplace<MarketplaceServiceSummary>({
+          kind,
+          query: searchQuery,
+          cursor,
+          pageSize: MARKETPLACE_SERVICE_PAGE_SIZE,
+          filters,
+        });
+        if (generation !== requestGenerationRef.current) return;
+        setLocalServices((current) => mergeUniqueById(
+          current,
+          response.results,
+          (service) => `${service.userId}:${service.id}`,
+        ));
+        setServiceTotalHits(response.totalHits);
+        cursorRef.current = response.nextCursor;
+        hasMoreRef.current = response.hasMore;
+        setHasMoreDisplay(response.hasMore);
       } else {
-        hasMoreRef.current = false;
-        setHasMoreDisplay(false);
+        const response = await searchMarketplace<MarketplaceArtistSummary>({
+          kind,
+          query: searchQuery,
+          cursor,
+          pageSize: MARKETPLACE_PAGE_SIZE,
+          filters,
+        });
+        if (generation !== requestGenerationRef.current) return;
+        setArtists((current) => mergeUniqueById(
+          current,
+          response.results.map(toArtist),
+          (artist) => artist.id,
+        ));
+        setArtistTotalHits(response.totalHits);
+        cursorRef.current = response.nextCursor;
+        hasMoreRef.current = response.hasMore;
+        setHasMoreDisplay(response.hasMore);
       }
-    } catch (e) {
-      console.error("Load more error:", e);
+    } catch (error) {
+      if (generation === requestGenerationRef.current) {
+        console.error('Marketplace pagination failed:', error);
+        setPaginationError('Could not load more results. Tap to retry.');
+      }
     } finally {
-      setLoadingMore(false);
-      loadingMoreRef.current = false;
+      if (generation === requestGenerationRef.current) {
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      }
     }
-  }, [activeFilters, services, setServices]);
+  }, [activeFilters, activeTab, searchQuery]);
 
-  // ── Scroll handler with 50% prefetch ────────────────────────────────────
-  const handleScroll = useMemo(
-    () =>
-      Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
-        useNativeDriver: false,
-        listener: (event: any) => {
-          const { contentOffset, contentSize, layoutMeasurement } =
-            event.nativeEvent;
-          if (!contentSize.height) return;
-          const pct =
-            (contentOffset.y + layoutMeasurement.height) / contentSize.height;
-          if (
-            pct > 0.5 &&
-            !prefetchLock.current &&
-            hasMoreRef.current &&
-            !loadingMoreRef.current
-          ) {
-            prefetchLock.current = true;
-            loadMore().finally(() => {
-              setTimeout(() => {
-                prefetchLock.current = false;
-              }, 1000);
-            });
-          }
-        },
-      }),
-    [loadMore, scrollY],
-  );
-
-  // ── Pull to refresh ───────────────────────────────────────────────────────
-  const onRefresh = useCallback(async () => {
+  const onRefresh = useCallback(() => {
     setRefreshing(true);
-    loadingMoreRef.current = false;
-    prefetchLock.current = false;
-    try {
-      const result = await fetchServicesWithPaginationFromFirebase(
-        INITIAL_PAGE_SIZE,
-        null,
-        activeFilters,
-      );
-      lastDocRef.current = result.lastDoc;
-      hasMoreRef.current = result.hasMore;
-      setHasMoreDisplay(result.hasMore);
-      const newestFirst = sortServicesByNewest(result.services);
-      setLocalServices(newestFirst);
-      setServices(newestFirst);
-    } catch (e) {
-      console.error("Refresh error:", e);
-    } finally {
-      setRefreshing(false);
-    }
-  }, [activeFilters, setServices]);
+    setRetryCount((current) => current + 1);
+  }, []);
 
   // ── URL params ───────────────────────────────────────────────────────────
   useEffect(() => {
@@ -1131,7 +1062,10 @@ export default function SearchScreen() {
   );
 
   const handleGigPress = useCallback(
-    (gigId: string) => router.push(`/(client)/(hidden)/gig/${gigId}`),
+    (service: MarketplaceServiceSummary) => router.push({
+      pathname: '/(client)/(hidden)/gig/[gigId]',
+      params: { gigId: service.id, userId: service.userId },
+    }),
     [router],
   );
 
@@ -1241,7 +1175,7 @@ export default function SearchScreen() {
     if (!selectedServiceForShare) return;
     try {
       const serviceUrl = Linking.createURL(
-        `/(client)/(hidden)/gig/${selectedServiceForShare.id}`,
+        `/(client)/(hidden)/gig/${selectedServiceForShare.id}?userId=${encodeURIComponent(selectedServiceForShare.userId)}`,
       );
       const profileUrl = selectedServiceForShare.userId
         ? Linking.createURL(`/artist-profile?id=${selectedServiceForShare.userId}`)
@@ -1267,7 +1201,7 @@ export default function SearchScreen() {
 
   // ── Memoized renderItem ───────────────────────────────────────────────────
   const renderServiceItem = useCallback(
-    ({ item, index }: { item: ReturnType<typeof transformGigData>; index: number }) => (
+    ({ item, index }: { item: MarketplaceServiceSummary; index: number }) => (
       <Animatable.View
         animation="fadeInUp"
         duration={350}
@@ -1317,7 +1251,15 @@ export default function SearchScreen() {
         </View>
       );
     }
-    if (!hasMoreDisplay && filteredGigs.length > 0) {
+    if (paginationError) {
+      return (
+        <TouchableOpacity onPress={loadMore} style={{ paddingVertical: 20, alignItems: 'center' }}>
+          <Text style={{ color: Theme.colors.primary }}>{paginationError}</Text>
+        </TouchableOpacity>
+      );
+    }
+    const visibleCount = activeTab === 'services' ? services.length : artists.length;
+    if (!hasMoreDisplay && visibleCount > 0) {
       return (
         <View style={styles.listEndContainer}>
           <View style={styles.listEndLine} />
@@ -1327,10 +1269,11 @@ export default function SearchScreen() {
       );
     }
     return null;
-  }, [loadingMore, hasMoreDisplay, filteredGigs.length]);
+  }, [activeTab, artists.length, hasMoreDisplay, loadingMore, loadMore, paginationError, services.length]);
 
   // ─── Render ───────────────────────────────────────────────────────────────
   return (
+    <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
     <View style={styles.container}>
       {/* Subtle background decoration */}
       <View style={styles.bgDecor1} />
@@ -1391,6 +1334,7 @@ export default function SearchScreen() {
       <View style={styles.categoryContainer}>
         <ScrollView
           horizontal
+          keyboardShouldPersistTaps="handled"
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.categoryScroll}
         >
@@ -1446,6 +1390,8 @@ export default function SearchScreen() {
         <TouchableOpacity
           style={[styles.tab, activeTab === "services" && styles.activeTab]}
           onPress={() => setActiveTab("services")}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === "services" }}
         >
           <Text
             style={[
@@ -1454,13 +1400,13 @@ export default function SearchScreen() {
             ]}
           >
             Services
-            <Text style={styles.tabCount}> {filteredGigs.length}</Text>
           </Text>
         </TouchableOpacity>
-        <View style={styles.tabSpacer} />
         <TouchableOpacity
           style={[styles.tab, activeTab === "artists" && styles.activeTab]}
           onPress={() => setActiveTab("artists")}
+          accessibilityRole="tab"
+          accessibilityState={{ selected: activeTab === "artists" }}
         >
           <Text
             style={[
@@ -1469,7 +1415,6 @@ export default function SearchScreen() {
             ]}
           >
             Prestataires
-            <Text style={styles.tabCount}> {filteredArtists.length}</Text>
           </Text>
         </TouchableOpacity>
       </View>
@@ -1477,6 +1422,7 @@ export default function SearchScreen() {
       {/* Lists */}
       {isLoading ? (
         <ScrollView
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
           showsVerticalScrollIndicator={false}
         >
@@ -1486,15 +1432,14 @@ export default function SearchScreen() {
         </ScrollView>
       ) : activeTab === "services" ? (
         <View style={styles.listContainer}>
-          {filteredGigs.length > 0 ? (
+          {serviceResults.length > 0 ? (
             <FlatList
-              data={transformedGigs}
+              keyboardShouldPersistTaps="handled"
+              data={serviceResults}
               keyExtractor={keyExtractorService}
               renderItem={renderServiceItem}
               contentContainerStyle={styles.listContent}
               showsVerticalScrollIndicator={false}
-              onScroll={handleScroll}
-              scrollEventThrottle={200}
               onEndReached={loadMore}
               onEndReachedThreshold={0.5}
               removeClippedSubviews
@@ -1518,23 +1463,34 @@ export default function SearchScreen() {
                 <View style={styles.emptyIconWrap}>
                   <FontAwesomeIcon icon={faSearch} size={28} color="#c4c4c6" />
                 </View>
-                <Text style={styles.emptyTitle}>Aucun service trouvé</Text>
-                <Text style={styles.emptyText}>
-                  Essayez d'ajuster vos filtres ou votre recherche.
+                <Text style={styles.emptyTitle}>
+                  {searchError ? 'Could not load services' : 'Aucun service trouvé'}
                 </Text>
+                <Text style={styles.emptyText}>
+                  {searchError || "Essayez d'ajuster vos filtres ou votre recherche."}
+                </Text>
+                {searchError ? (
+                  <TouchableOpacity onPress={() => setRetryCount((count) => count + 1)}>
+                    <Text style={styles.emptyText}>Retry</Text>
+                  </TouchableOpacity>
+                ) : null}
               </Animatable.View>
             </View>
           )}
         </View>
       ) : (
         <View style={styles.listContainer}>
-          {filteredArtists.length > 0 ? (
+          {artistResults.length > 0 ? (
             <FlatList
-              data={filteredArtists}
+              keyboardShouldPersistTaps="handled"
+              data={artistResults}
               keyExtractor={keyExtractorArtist}
               renderItem={renderArtistItem}
               contentContainerStyle={styles.listContent}
               showsVerticalScrollIndicator={false}
+              onEndReached={loadMore}
+              onEndReachedThreshold={0.5}
+              ListFooterComponent={ListFooter}
               refreshControl={
                 <RefreshControl
                   refreshing={refreshing}
@@ -1550,10 +1506,17 @@ export default function SearchScreen() {
                 <View style={styles.emptyIconWrap}>
                   <FontAwesomeIcon icon={faUser} size={28} color="#c4c4c6" />
                 </View>
-                <Text style={styles.emptyTitle}>Aucun prestataire trouvé</Text>
-                <Text style={styles.emptyText}>
-                  Essayez d'ajuster vos filtres ou votre recherche.
+                <Text style={styles.emptyTitle}>
+                  {searchError ? 'Could not load artists' : 'Aucun prestataire trouvé'}
                 </Text>
+                <Text style={styles.emptyText}>
+                  {searchError || "Essayez d'ajuster vos filtres ou votre recherche."}
+                </Text>
+                {searchError ? (
+                  <TouchableOpacity onPress={() => setRetryCount((count) => count + 1)}>
+                    <Text style={styles.emptyText}>Retry</Text>
+                  </TouchableOpacity>
+                ) : null}
               </Animatable.View>
             </View>
           )}
@@ -1705,7 +1668,7 @@ export default function SearchScreen() {
             duration={350}
             style={styles.shareModalContent}
           >
-            <ScrollView showsVerticalScrollIndicator={false} bounces={false}>
+            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} bounces={false}>
               {/* Header */}
               <View style={styles.filterModalHandle} />
               <View style={styles.filterModalHeader}>
@@ -1830,6 +1793,7 @@ export default function SearchScreen() {
         </View>
       )}
     </View>
+    </TouchableWithoutFeedback>
   );
 }
 
@@ -1950,16 +1914,17 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   tab: {
+    width: "50%",
+    flexGrow: 0,
+    flexShrink: 0,
+    alignItems: "center",
     paddingVertical: 14,
-    paddingHorizontal: 4,
     borderBottomWidth: 2.5,
     borderBottomColor: "transparent",
   },
   activeTab: { borderBottomColor: Theme.colors.primary },
-  tabSpacer: { flex: 1 },
   tabText: { fontSize: 14, fontWeight: "500", color: "#94a3b8" },
   activeTabText: { color: Theme.colors.primary, fontWeight: "700" },
-  tabCount: { fontSize: 12, fontWeight: "400" },
 
   // Lists
   listContainer: { flex: 1 },

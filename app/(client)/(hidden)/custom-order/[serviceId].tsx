@@ -15,7 +15,7 @@ import {
   View,
 } from 'react-native';
 import { useAuth } from '../../../../src/context/AuthContext';
-import { fetchAllServices } from '../../../../src/firebase/clientTicketsService';
+import { fetchServiceByIdFromFirebase } from '../../../../src/firebase/fetchAllServices';
 import { createCustomServiceOrder } from '../../../../src/firebase/customOrderService';
 
 interface ServiceData {
@@ -31,7 +31,9 @@ interface ServiceData {
 }
 
 export default function CustomOrderScreen() {
-  const { serviceId } = useLocalSearchParams();
+  const { serviceId, userId: ownerIdParam } = useLocalSearchParams();
+  const resolvedServiceId = Array.isArray(serviceId) ? serviceId[0] : serviceId;
+  const ownerId = Array.isArray(ownerIdParam) ? ownerIdParam[0] : ownerIdParam;
   const router = useRouter();
   const { user } = useAuth();
   
@@ -82,13 +84,13 @@ export default function CustomOrderScreen() {
 
   useEffect(() => {
     fetchServiceData();
-  }, [serviceId]);
+  }, [resolvedServiceId, ownerId]);
 
   const fetchServiceData = async () => {
     console.log('[CustomOrder] fetchServiceData start', { serviceId });
     try {
-      const services = await fetchAllServices();
-      const foundService = services.find((s: any) => s.id === serviceId);
+      if (!resolvedServiceId) throw new Error('Service ID is required');
+      const foundService = await fetchServiceByIdFromFirebase(resolvedServiceId, ownerId);
       
       if (foundService) {
         setServiceData({

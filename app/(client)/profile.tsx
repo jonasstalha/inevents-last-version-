@@ -202,11 +202,11 @@ export default function ProfileScreen() {
                 ? 'Please log out and log back in before deleting your account.'
                 : error?.code === 'auth/network-request-failed'
                   ? 'Please check your internet connection and try again.'
-                : error?.code === 'account-delete-authenticate'
-                  ? 'Your session expired. Please log out and log in again.'
-                : error?.code === 'account-delete-delete-auth-user'
-                  ? 'Firebase could not remove the account. Please try again.'
-                : 'Unable to delete your account. Please try again.';
+                  : error?.code === 'account-delete-authenticate'
+                    ? 'Your session expired. Please log out and log in again.'
+                    : error?.code === 'account-delete-delete-auth-user'
+                      ? 'Firebase could not remove the account. Please try again.'
+                      : 'Unable to delete your account. Please try again.';
               Alert.alert('Account deletion failed', message);
             } finally {
               setIsDeletingAccount(false);
@@ -318,6 +318,8 @@ export default function ProfileScreen() {
         }}
         userRole="client"
         onSuccess={handleProfileUpdateSuccess}
+        onDeleteAccount={handleDeleteAccount}
+        isDeletingAccount={isDeletingAccount}
       />
 
 
@@ -426,12 +428,6 @@ export default function ProfileScreen() {
             const uri = `https://wa.me/+212701186390?text=${encodeURIComponent('Hello, I need help with InEvent app.')}`;
             Linking.openURL(uri);
           }}
-        />
-        <MenuItem
-          icon="trash"
-          title={isDeletingAccount ? 'Deleting Account...' : 'Delete Account'}
-          textColor={Theme.colors.error}
-          onPress={handleDeleteAccount}
         />
         <MenuItem
           icon="sign-out-alt"

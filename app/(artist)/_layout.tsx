@@ -157,6 +157,13 @@ export default function ArtistLayout() {
         <Tabs.Screen name="ArtistPlatform" options={{ title: 'Add Service', tabBarIcon: ({ color }) => <FontAwesome5 name="plus" color={color} size={22} /> }} />
         <Tabs.Screen name="promo-codes" options={{ title: 'Analytics', tabBarIcon: ({ color }) => <FontAwesome5 name="chart-line" color={color} size={22} /> }} />
         <Tabs.Screen name="coupons" options={{ title: 'Coupons', tabBarIcon: ({ color }) => <FontAwesome5 name="tags" color={color} size={22} /> }} />
+        <Tabs.Screen
+          name="order-details"
+          options={{
+            headerShown: false,
+            contentStyle: { backgroundColor: colors.background, paddingBottom: 0 },
+          }}
+        />
       </Tabs>
     </SafeAreaProvider>
   );

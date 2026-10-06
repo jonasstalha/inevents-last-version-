@@ -15,20 +15,30 @@ export interface LogoutOptions {
 export const performCompleteLogout = async (options: LogoutOptions = {}) => {
   const { clearAllStorage = true, showSuccessMessage = false } = options;
 
+  console.log("🔄 Starting complete logout process...");
+
+  let authError: unknown;
   try {
-    console.log("🔄 Starting complete logout process...");
+    console.log("🔐 Signing out from Firebase...");
+    const auth = getAuth();
+    if (auth.currentUser) {
+      await signOut(auth);
+      console.log("✅ Firebase authentication logout completed");
+    } else {
+      console.log("ℹ️ No Firebase user was logged in");
+    }
+  } catch (error) {
+    authError = error;
+    console.error("❌ Firebase logout failed:", error);
+  }
 
-    // Step 1: Clear cached data first to ensure clean state
-    console.log("🧹 Clearing cached data...");
-    await clearCachedData();
-
-    // Step 2: Clear AsyncStorage
+  // Storage cleanup is best-effort: missing cache files must not block logout.
+  await clearCachedData();
+  try {
     if (clearAllStorage) {
-      console.log("🗑️ Clearing all AsyncStorage...");
       await AsyncStorage.clear();
       console.log("✅ AsyncStorage completely cleared");
     } else {
-      // Clear only auth-related keys
       const authKeys = [
         "userToken",
         "refreshToken",
@@ -40,74 +50,39 @@ export const performCompleteLogout = async (options: LogoutOptions = {}) => {
         "artistProfile",
         "artistData",
       ];
-
       await AsyncStorage.multiRemove(authKeys);
       console.log("✅ Auth-related AsyncStorage keys cleared");
     }
-
-    // Step 3: Sign out from Firebase Authentication (do this last to avoid auth state issues)
-    console.log("🔐 Signing out from Firebase...");
-    const auth = getAuth();
-    if (auth.currentUser) {
-      await signOut(auth);
-      console.log("✅ Firebase authentication logout completed");
-    } else {
-      console.log("ℹ️ No Firebase user was logged in");
-    }
-
-    // Step 4: Additional cleanup - force clear any remaining state
-    try {
-      // Clear any potential remaining keys
-      const allKeys = await AsyncStorage.getAllKeys();
-      const keysToRemove = allKeys.filter(
-        (key) =>
-          key.includes("user") ||
-          key.includes("auth") ||
-          key.includes("artist") ||
-          key.includes("firebase") ||
-          key.includes("session") ||
-          key.includes("token"),
-      );
-
-      if (keysToRemove.length > 0) {
-        await AsyncStorage.multiRemove(keysToRemove);
-        console.log(`✅ Additional ${keysToRemove.length} keys cleared`);
-      }
-    } catch (additionalError) {
-      console.warn("⚠️ Additional cleanup warning:", additionalError);
-    }
-
-    console.log("🎉 Complete logout process finished successfully");
-
-    if (showSuccessMessage) {
-      return { success: true, message: "Logged out successfully" };
-    }
-
-    return { success: true };
-  } catch (error) {
-    console.error("❌ Complete logout error:", error);
-
-    // Even if some steps fail, try to clear what we can
-    try {
-      console.log("🚨 Attempting emergency cleanup...");
-      await AsyncStorage.clear();
-
-      // Try to sign out from Firebase even in error case
-      const auth = getAuth();
-      if (auth.currentUser) {
-        await signOut(auth);
-      }
-
-      console.log("✅ Emergency logout cleanup completed");
-      return { success: true }; // Consider it successful if we cleared storage
-    } catch (storageError) {
-      console.error("❌ Emergency storage clear failed:", storageError);
-      return {
-        success: false,
-        error: error instanceof Error ? error.message : "Unknown logout error",
-      };
-    }
+  } catch (storageError) {
+    console.warn("⚠️ AsyncStorage cleanup failed; continuing logout:", storageError);
   }
+
+  try {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const keysToRemove = allKeys.filter((key) =>
+      ["user", "auth", "artist", "firebase", "session", "token"].some((part) =>
+        key.toLowerCase().includes(part),
+      ),
+    );
+    if (keysToRemove.length > 0) {
+      await AsyncStorage.multiRemove(keysToRemove);
+      console.log(`✅ Additional ${keysToRemove.length} keys cleared`);
+    }
+  } catch (additionalError) {
+    console.warn("⚠️ Additional cleanup warning:", additionalError);
+  }
+
+  if (authError) {
+    return {
+      success: false,
+      error: authError instanceof Error ? authError.message : "Firebase logout failed",
+    };
+  }
+
+  console.log("🎉 Complete logout process finished successfully");
+  return showSuccessMessage
+    ? { success: true, message: "Logged out successfully" }
+    : { success: true };
 };
 
 /**

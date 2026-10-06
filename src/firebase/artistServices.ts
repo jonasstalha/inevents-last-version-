@@ -1,5 +1,5 @@
 import { ImagePickerAsset } from 'expo-image-picker';
-import { addDoc, collection, doc, getDoc, getDocs, getFirestore, query, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { addDoc, collection, doc, getDoc, getDocs, getFirestore, query, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { getDownloadURL, ref as storageRef } from 'firebase/storage';
 import { Gig, GigInput } from '../models/types';
 import { storage } from './firebaseConfig';
@@ -290,15 +290,22 @@ export const updateServiceWithImages = async (
       images: updatedImages,
       image: updatedImages[0] || null,
       cover: updatedImages[0] || null,
+      updatedAt: serverTimestamp(),
     };
     if (serviceData.extras !== undefined) {
       updateData.addOns = serviceData.extras;
     }
-    if (updatedVideo) {
-      updateData.video = updatedVideo;
-    } else if (deleteVideo) {
-      updateData.video = null;
-    }
+    const updatedVideos = updatedVideo
+      ? [updatedVideo]
+      : deleteVideo
+        ? []
+        : Array.isArray(currentService.videos)
+          ? currentService.videos.filter((url: string) => url.startsWith('http://') || url.startsWith('https://'))
+          : currentService.video
+            ? [currentService.video]
+            : [];
+    updateData.videos = updatedVideos;
+    updateData.video = updatedVideos[0] || null;
     
     await updateDoc(serviceRef, updateData);
     

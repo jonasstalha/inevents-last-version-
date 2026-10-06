@@ -4,6 +4,7 @@ import { getAuth } from 'firebase/auth';
 import { deleteObject, getDownloadURL, getStorage, ref, uploadBytesResumable } from 'firebase/storage';
 import { Platform } from 'react-native';
 import app from './firebaseConfig';
+import { compressServiceImage } from './mediaCompression';
 
 // Initialize Firebase Storage
 const storage = getStorage(app);
@@ -110,6 +111,7 @@ export const pickVideo = async () => {
     mediaTypes: ['videos'],
     allowsEditing: true,
     quality: 0.8,
+    videoExportPreset: ImagePicker.VideoExportPreset.H264_960x540,
     videoMaxDuration: 60, // Max 60 seconds
   });
 
@@ -162,14 +164,14 @@ export const uploadServiceImages = async (
   }
   
   try {
-    // Process each image sequentially
-    for (const image of images) {
+    await Promise.all(images.map(async (image, imageIndex) => {
       console.log('[StorageService] Processing image:', {
         uri: image.uri,
         fileName: image.fileName,
         width: image.width,
         height: image.height
       });
+      const uploadUri = await compressServiceImage(image.uri);
       
       // Create a unique filename using timestamp and original name or a random ID
       const filename = `${Date.now()}-${image.fileName || Math.random().toString(36).substring(2)}`;
@@ -188,7 +190,7 @@ export const uploadServiceImages = async (
         console.log('[StorageService] Using fetch with file URI for native upload');
         
         // Use fetch to get the blob directly from the file URI
-        const response = await fetch(image.uri);
+        const response = await fetch(uploadUri);
         const blob = await response.blob();
         
         console.log('[StorageService] Blob created from file URI:', {
@@ -251,7 +253,7 @@ export const uploadServiceImages = async (
         console.log('[StorageService] Getting download URL...');
         const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
         console.log('[StorageService] Download URL obtained:', downloadURL);
-        uploadedUrls.push(downloadURL);
+        uploadedUrls[imageIndex] = downloadURL;
         
         // Clean up the blob to avoid memory leaks
         if (Platform.OS !== 'web') {
@@ -260,7 +262,7 @@ export const uploadServiceImages = async (
         }
       } else {
         // For web, use the blob approach
-        const blob = await uriToBlob(image.uri);
+        const blob = await uriToBlob(uploadUri);
         console.log('[StorageService] Blob created successfully:', {
           blobSize: blob.size,
           blobType: blob.type
@@ -321,7 +323,7 @@ export const uploadServiceImages = async (
         console.log('[StorageService] Getting download URL...');
         const downloadURL = await getDownloadURL(uploadTask.snapshot.ref);
         console.log('[StorageService] Download URL obtained:', downloadURL);
-        uploadedUrls.push(downloadURL);
+        uploadedUrls[imageIndex] = downloadURL;
         
         // Clean up the blob to avoid memory leaks
         if (Platform.OS !== 'web') {
@@ -329,7 +331,7 @@ export const uploadServiceImages = async (
           blob.close?.();
         }
       }
-    }
+    }));
     
     return uploadedUrls;
   } catch (error) {

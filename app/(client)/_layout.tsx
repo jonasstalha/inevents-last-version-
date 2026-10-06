@@ -75,7 +75,10 @@ function Header({ title }) {
   }, [isNotificationsPage]);
 
   useEffect(() => {
-    if (!user?.uid) return;
+    if (!user?.uid) {
+      setUnreadCount(0);
+      return;
+    }
     const db = getFirestore();
     const notifsRef = collection(db, 'users', user.uid, 'notifications');
     const q = query(notifsRef, where('isRead', '==', false));
@@ -129,21 +132,21 @@ function Header({ title }) {
           )}
           <TouchableOpacity 
             onPress={handleNotificationsPress} 
-            style={styles.headerIconButton}
+            style={[styles.headerIconButton, styles.notificationButton]}
             disabled={isNotificationsPage}
             activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={unreadCount > 0 ? `${unreadCount} unread notifications` : 'All notifications read'}
           >
             <View style={styles.iconWrapper}>
-              <Bell color={Theme.colors.textSecondary} size={22} />
+              <Bell color={unreadCount === 0 ? Theme.colors.error : Theme.colors.textSecondary} size={22} strokeWidth={2.4} />
               {unreadCount > 0 ? (
                 <View style={[styles.notificationBadge, styles.notificationBadgeWithCount]}>
                   <Text style={styles.notificationBadgeText}>
                     {unreadCount > 99 ? '+99' : unreadCount}
                   </Text>
                 </View>
-              ) : (
-                <View style={styles.notificationBadgeAllRead} />
-              )}
+              ) : null}
             </View>
           </TouchableOpacity>
         </View>
@@ -395,6 +398,13 @@ const styles = StyleSheet.create({
     padding: 8,
     marginLeft: 8,
   },
+  notificationButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 22,
+  },
   tabBarContainer: {
     backgroundColor: Theme.colors.card,
     borderTopWidth: 1,
@@ -471,17 +481,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: 'bold',
     lineHeight: 12,
-  },
-  notificationBadgeAllRead: {
-    position: 'absolute',
-    top: -2,
-    right: -2,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: Theme.colors.success,
-    borderWidth: 1,
-    borderColor: '#fff',
   },
   loginButton: {
     backgroundColor: 'rgba(91, 91, 214, 0.15)',

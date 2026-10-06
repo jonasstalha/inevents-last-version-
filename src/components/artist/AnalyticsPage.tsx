@@ -1,5 +1,4 @@
 ﻿import { Ionicons } from '@expo/vector-icons';
-import { onAuthStateChanged, getAuth } from 'firebase/auth';
 import { collection, getDocs, getFirestore, query, where } from 'firebase/firestore';
 import React, { useEffect, useState } from 'react';
 import {
@@ -12,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAuth } from '../../context/AuthContext';
 
 const db = getFirestore();
 
@@ -101,23 +101,13 @@ const isConfirmed = (status: string) => !REJECTED_STATUSES.has(status.toLowerCas
 
 const AnalyticsPage: React.FC<{ gigs?: any[] }> = ({ gigs = [] }) => {
   const insets = useSafeAreaInsets();
+  const { user, loading: authLoading } = useAuth();
   const [filter, setFilter] = useState<'all' | 'services' | 'tickets'>('all');
   const [showDetails, setShowDetails] = useState(false);
   const [orders, setOrders] = useState<FirebaseOrder[]>([]);
   const [services, setServices] = useState<FirebaseService[]>([]);
   const [loading, setLoading] = useState(true);
-  const [artistId, setArtistId] = useState<string>('');
-
-  useEffect(() => {
-    const unsub = onAuthStateChanged(getAuth(), (user) => {
-      if (user) {
-        setArtistId(user.uid);
-      } else {
-        setLoading(false);
-      }
-    });
-    return () => unsub();
-  }, []);
+  const artistId = user?.uid || '';
 
   const safeGetDocs = async (q: any) => {
     try { return await getDocs(q); }
@@ -211,10 +201,13 @@ const AnalyticsPage: React.FC<{ gigs?: any[] }> = ({ gigs = [] }) => {
       }
     };
 
+    if (authLoading) return;
     if (artistId) {
       doFetch();
+    } else {
+      setLoading(false);
     }
-  }, [artistId]);
+  }, [artistId, authLoading]);
 
   // ─── derived data ──────────────────────────────────────────────────────────
 

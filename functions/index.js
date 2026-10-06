@@ -4,6 +4,8 @@ const nodemailer = require('nodemailer');
 const https = require('https');
 admin.initializeApp();
 
+Object.assign(exports, require('./marketplaceSearch')(functions, admin));
+
 const deleteMatchingDocuments = async (firestore, collectionName, fieldName, value) => {
   const snapshot = await firestore.collection(collectionName).where(fieldName, '==', value).get();
   if (snapshot.empty) return;

@@ -19,6 +19,7 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.ios.inevent",
+      "icon": "./assets/indexpage/icon.png",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "This app requires location access to pick your event venue and service location.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "Location access is used to select delivery and service locations for your order.",
@@ -42,6 +43,12 @@
     },
     "android": {
       "package": "com.jonass7896.InEvent",
+      "icon": "./assets/indexpage/icon.png",
+      "googleServicesFile": "./google-services.json",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/indexpage/icon.png",
+        "backgroundColor": "#5B5BD6"
+      },
       "softwareKeyboardLayoutMode": "resize"
     },
     "plugins": [

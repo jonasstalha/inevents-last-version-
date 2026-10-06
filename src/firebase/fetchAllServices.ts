@@ -1,4 +1,5 @@
-import { collection, doc, getDoc, getDocs, getFirestore } from 'firebase/firestore';
+import { collection, doc, getCountFromServer, getDoc, getDocs, getFirestore, query, where } from 'firebase/firestore';
+import { MarketplaceServiceSummary, searchMarketplace } from './marketplaceSearchService';
 import app from './firebaseConfig';
 
 const normalizeExtrasValue = (value: any): any[] => {
@@ -20,6 +21,17 @@ const resolveServiceExtras = (data: any): any[] => {
     }
   }
   return normalizeExtrasValue(data?.extras ?? data?.addOns ?? data?.extraServices ?? data?.extraServicesList);
+};
+
+export const fetchMarketplaceServiceCountFromFirebase = async (): Promise<number> => {
+  const db = getFirestore(app);
+  const artistsSnapshot = await getDocs(query(collection(db, 'users'), where('role', '==', 'artist')));
+  const serviceCounts = await Promise.all(
+    artistsSnapshot.docs.map((artistDoc) =>
+      getCountFromServer(collection(db, 'users', artistDoc.id, 'services')),
+    ),
+  );
+  return serviceCounts.reduce((total, serviceCount) => total + serviceCount.data().count, 0);
 };
 
 // Fetch all services from all users
@@ -94,67 +106,50 @@ export const fetchAllServicesFromFirebase = async () => {
 };
 
 // Fetch a specific service by its ID
-export const fetchServiceByIdFromFirebase = async (serviceId: string) => {
+export const fetchServiceByIdFromFirebase = async (serviceId: string, ownerId?: string) => {
   const db = getFirestore(app);
-  const usersRef = collection(db, 'users');
-  const usersSnap = await getDocs(usersRef);
-  
-  // Since services are stored in subcollections under users, we need to search all users
-  for (const userDoc of usersSnap.docs) {
-    const serviceRef = doc(db, 'users', userDoc.id, 'services', serviceId);
-    const serviceSnap = await getDoc(serviceRef);
-    
-    if (serviceSnap.exists()) {
-      const serviceData = serviceSnap.data();
-      
-      // Fetch comments for this service if they exist
-      try {
-        const commentsRef = collection(db, 'users', userDoc.id, 'services', serviceId, 'comments');
-        const commentsSnap = await getDocs(commentsRef);
-        const comments = commentsSnap.docs.map(doc => ({
-          id: doc.id,
-          ...doc.data(),
-        }));
-        
-        // Normalize extras/addOns and return service with comments and user info
-        const normalizedExtras = resolveServiceExtras(serviceData);
+  let resolvedOwnerId = ownerId;
 
-        serviceData.extras = normalizedExtras;
-        serviceData.addOns = normalizeExtrasValue(serviceData.addOns).length > 0
-          ? normalizeExtrasValue(serviceData.addOns)
-          : normalizedExtras;
-        serviceData.extraServices = normalizeExtrasValue(serviceData.extraServices).length > 0
-          ? normalizeExtrasValue(serviceData.extraServices)
-          : normalizedExtras;
-        return { 
-          id: serviceSnap.id, 
-          ...serviceData, 
-          userId: userDoc.id,
-          comments: comments || []
-        };
-      } catch (error) {
-        console.error("Error fetching comments:", error);
-        const fallbackExtras = Array.isArray(serviceData.extras)
-          ? serviceData.extras
-          : Array.isArray(serviceData.addOns)
-            ? serviceData.addOns
-            : Array.isArray(serviceData.extraServices)
-              ? serviceData.extraServices
-              : [];
-        serviceData.extras = fallbackExtras;
-        serviceData.addOns = Array.isArray(serviceData.addOns) ? serviceData.addOns : fallbackExtras;
-        serviceData.extraServices = Array.isArray(serviceData.extraServices) ? serviceData.extraServices : fallbackExtras;
-        // Still return the service even if comments fetch fails
-        return { 
-          id: serviceSnap.id, 
-          ...serviceData, 
-          userId: userDoc.id,
-          comments: []
-        };
-      }
-    }
+  if (!resolvedOwnerId) {
+    const result = await searchMarketplace<MarketplaceServiceSummary>({
+      kind: 'services',
+      pageSize: 1,
+      filters: { serviceId },
+    });
+    resolvedOwnerId = result.results.find((service) => service.id === serviceId)?.userId;
   }
-  
-  // If no service found with the given ID
-  throw new Error(`Service with ID ${serviceId} not found`);
+
+  if (!resolvedOwnerId) throw new Error(`Service with ID ${serviceId} not found`);
+
+  const serviceRef = doc(db, 'users', resolvedOwnerId, 'services', serviceId);
+  const serviceSnap = await getDoc(serviceRef);
+  if (!serviceSnap.exists()) throw new Error(`Service with ID ${serviceId} not found`);
+
+  const serviceData = serviceSnap.data();
+  const normalizedExtras = resolveServiceExtras(serviceData);
+  serviceData.extras = normalizedExtras;
+  serviceData.addOns = normalizeExtrasValue(serviceData.addOns).length > 0
+    ? normalizeExtrasValue(serviceData.addOns)
+    : normalizedExtras;
+  serviceData.extraServices = normalizeExtrasValue(serviceData.extraServices).length > 0
+    ? normalizeExtrasValue(serviceData.extraServices)
+    : normalizedExtras;
+
+  let comments: Array<{ id: string; [key: string]: any }> = [];
+  try {
+    const commentsSnap = await getDocs(collection(serviceRef, 'comments'));
+    comments = commentsSnap.docs.map((comment) => ({
+      id: comment.id,
+      ...comment.data(),
+    }));
+  } catch (error) {
+    console.error('Error fetching comments:', error);
+  }
+
+  return {
+    id: serviceSnap.id,
+    ...serviceData,
+    userId: resolvedOwnerId,
+    comments,
+  };
 };

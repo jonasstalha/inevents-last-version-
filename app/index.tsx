@@ -1,12 +1,13 @@
 import { useAuth } from '@/src/context/AuthContext';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Dimensions,
   Image,
   StyleSheet,
+  Text,
   View
 } from 'react-native';
 
@@ -14,24 +15,41 @@ const { width, height } = Dimensions.get('window');
 
 export default function WelcomeScreen() {
   const router = useRouter();
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
 
   // Animation refs
   const logoAnim = useRef(new Animated.Value(0)).current;
   const sloganAnim = useRef(new Animated.Value(0)).current;
 
-  // Continue to the appropriate area based on user role.
-  const openApp = useCallback(() => {
-    if (user?.role === 'admin') {
-      router.replace('/(admin)');
-    } else if (user?.role === 'artist') {
-      router.replace('/(artist)');
-    } else {
-      router.replace('/(client)');
+  useEffect(() => {
+    if (loading) return;
+
+    if (!user) {
+      router.replace('/auth');
+      return;
     }
-  }, [router, user?.role]);
+
+    if (user.role === 'admin') {
+      router.replace('/(admin)');
+      return;
+    }
+
+    if (user.role === 'artist') {
+      router.replace('/(artist)');
+      return;
+    }
+
+    if (user.role === 'client') {
+      router.replace('/(client)');
+      return;
+    }
+
+    router.replace('/auth');
+  }, [loading, router, user]);
 
   useEffect(() => {
+    if (loading) return;
+
     Animated.sequence([
       Animated.timing(logoAnim, {
         toValue: 1,
@@ -44,19 +62,16 @@ export default function WelcomeScreen() {
         useNativeDriver: true,
       }),
     ]).start();
+  }, [loading, logoAnim, sloganAnim]);
 
-    const openAfterFirstVisit = async () => {
-      await AsyncStorage.setItem('intro_seen', 'true');
-      return setTimeout(openApp, 1500);
-    };
-
-    const timeoutPromise = openAfterFirstVisit();
-    return () => {
-      timeoutPromise.then(clearTimeout).catch(() => undefined);
-    };
-  }, [openApp]);
-
-
+  if (loading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#fff" />
+        <Text style={styles.loadingText}>Loading your account…</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -105,6 +120,18 @@ export default function WelcomeScreen() {
 }
 
 const styles = StyleSheet.create({
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#5B5BD6',
+  },
+  loadingText: {
+    marginTop: 16,
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
   container: {
     flex: 1,
   },

@@ -26,6 +26,7 @@ import {
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { SERVICE_CATEGORIES } from '../../../src/components/artist/ServiceCategorySelector';
 import { TICKET_CATEGORIES } from '../../../src/components/artist/TicketCategorySelector';
+import { useArtistStore } from '../../../src/components/artist/ArtistStore';
 import { useAuth } from '../../../src/context/AuthContext';
 import {
     getCurrentUserProfile,
@@ -194,12 +195,14 @@ const InitialsAvatar = ({ name, size = 130 }: { name: string; size?: number }) =
 const ProfileEditPage = () => {
   const router = useRouter();
   const toast = useToast();
+  const { resetStore } = useArtistStore();
   const { deleteAccount } = useAuth();
 
   const [profile, setProfile] = useState<ProfileState>(EMPTY_PROFILE);
   const [original, setOriginal] = useState<ProfileState>(EMPTY_PROFILE);
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -415,7 +418,7 @@ const ProfileEditPage = () => {
   const handleDeleteAccount = () => {
     Alert.alert(
       'Delete account',
-      'This permanently deletes your account and profile. This action cannot be undone.',
+      'This permanently deletes your account, services, tickets, and related orders. This action cannot be undone.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -423,7 +426,9 @@ const ProfileEditPage = () => {
           style: 'destructive',
           onPress: async () => {
             try {
+              setIsDeletingAccount(true);
               await deleteAccount();
+              resetStore();
               router.replace('/auth');
             } catch (error: any) {
               console.error('Account deletion error:', error);
@@ -431,6 +436,8 @@ const ProfileEditPage = () => {
                 ? 'Please log out and log back in before deleting your account.'
                 : 'Unable to delete your account. Please try again.';
               Alert.alert('Account deletion failed', message);
+            } finally {
+              setIsDeletingAccount(false);
             }
           },
         },
@@ -642,10 +649,17 @@ const ProfileEditPage = () => {
             </Section>
           </View>
 
-          <TouchableOpacity style={styles.deleteAccountButton} onPress={handleDeleteAccount}>
-            <Ionicons name="trash-outline" size={18} color={T.danger} />
-            <Text style={styles.deleteAccountText}>Delete Account</Text>
+          <TouchableOpacity
+            style={[styles.deleteAccountButton, isDeletingAccount && { opacity: 0.6 }]}
+            onPress={handleDeleteAccount}
+            disabled={isDeletingAccount}
+          >
+            <Ionicons name="trash-outline" size={22} color={T.danger} />
+            <Text style={styles.deleteAccountText}>
+              {isDeletingAccount ? 'Deleting Account...' : 'Delete Account'}
+            </Text>
           </TouchableOpacity>
+
         </KeyboardAwareScrollView>
 
         {/* Sticky save bar */}
@@ -916,14 +930,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: T.s2,
     marginTop: T.s5,
-    paddingVertical: T.s3,
+    minHeight: 56,
+    paddingHorizontal: T.s4,
+    paddingVertical: T.s4,
     borderWidth: 1,
     borderColor: '#fecaca',
     borderRadius: T.rMd,
     backgroundColor: '#fff1f2',
   },
-  deleteAccountText: { color: T.danger, fontSize: 14, fontWeight: '700' },
-
+  deleteAccountText: { color: T.danger, fontSize: 16, fontWeight: '700' },
   // Sticky save
   stickyBar: {
     position: 'absolute', bottom: 0, left: 0, right: 0,

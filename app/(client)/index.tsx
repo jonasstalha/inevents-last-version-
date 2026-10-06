@@ -20,7 +20,9 @@ import {
 import Icon from 'react-native-vector-icons/Feather';
 import { fetchArtists, fetchServices, fetchTickets } from '../../src/api';
 import { fetchArtistsFromFirebase } from '../../src/firebase/artistsService';
-import { fetchAllServices, fetchAllTickets } from '../../src/firebase/clientTicketsService';
+import { fetchAllTickets } from '../../src/firebase/clientTicketsService';
+import { fetchMarketplaceServiceCountFromFirebase } from '../../src/firebase/fetchAllServices';
+import { searchMarketplace } from '../../src/firebase/marketplaceSearchService';
 import { useMarketplaceStore } from '../../stores/useMarketplaceStore';
 import { dummyTickets } from './tickets';
 
@@ -107,13 +109,12 @@ export default function EventApp() {
   const [realServices, setRealServices] = useState<Service[]>([]);
   const [topTickets, setTopTickets] = useState<any[]>([]);
   const [homeSearchServices, setHomeSearchServices] = useState<any[]>([]);
-  const [homeSearchLoading, setHomeSearchLoading] = useState(true);
+  const [homeSearchLoading, setHomeSearchLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const { services } = useMarketplaceStore();
+  const { serviceCount, setServiceCount } = useMarketplaceStore();
   const { savedArtists, getSavedArtists } = useApp();
   
   // Animated values
-  const headerAnimation = useRef(new Animated.Value(0)).current;
   const [animatedValues] = useState(() => ({
     scale: new Animated.Value(1),
     press: new Animated.Value(1),
@@ -128,12 +129,6 @@ export default function EventApp() {
     setPopupContent(content);
     setPopupVisible(true);
   };
-
-  // For top-rated services:
-  const topRatedServices = useMemo(() =>
-    services.filter(s => (typeof s.rating === 'number' ? s.rating >= 4.5 : (parseFloat(s.reviews) >= 4.5)))
-      .sort((a, b) => (b.rating || parseFloat(b.reviews)) - (a.rating || parseFloat(a.reviews)))
-  , [services]);
 
   const matchingHomeServices = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -216,13 +211,6 @@ export default function EventApp() {
         useNativeDriver: true,
         damping: 12,
         mass: 0.9,
-        stiffness: 100,
-      }),
-      Animated.spring(headerAnimation, {
-        toValue: 1,
-        useNativeDriver: true,
-        damping: 15,
-        mass: 0.8,
         stiffness: 100,
       }),
       ...cardAnimations,
@@ -370,10 +358,13 @@ export default function EventApp() {
     image: service.cover || service.image || (Array.isArray(service.images) && service.images.length > 0 ? service.images[0] : null),
   });
 
-  const handleOpenHomeService = (serviceId: string | number) => {
+  const handleOpenHomeService = (serviceId: string | number, userId?: string) => {
     router.push({
       pathname: '/(client)/(hidden)/gig/[gigId]',
-      params: { gigId: String(serviceId) },
+      params: {
+        gigId: String(serviceId),
+        ...(userId ? { userId } : {}),
+      },
     });
   };
 
@@ -384,7 +375,7 @@ export default function EventApp() {
       <TouchableOpacity
         key={service.id}
         style={styles.enhancedServiceCard}
-        onPress={() => handleOpenHomeService(service.id)}
+        onPress={() => handleOpenHomeService(service.id, service.userId || service.artistId)}
         activeOpacity={0.95}
       >
         <View style={styles.serviceCardHeader}>
@@ -592,6 +583,14 @@ export default function EventApp() {
   }, []);
 
   useEffect(() => {
+    fetchMarketplaceServiceCountFromFirebase()
+      .then(setServiceCount)
+      .catch((error) => {
+        console.error('Error fetching Firebase marketplace service count:', error);
+      });
+  }, [setServiceCount]);
+
+  useEffect(() => {
     const savedCount = getSavedArtists().length;
     setArtistCount(savedCount > 0 ? savedCount : (realArtists.length || artists.length));
   }, [savedArtists, realArtists.length, getSavedArtists, artists.length]);
@@ -613,19 +612,36 @@ export default function EventApp() {
     });
   }, []);
 
-  // Load Firebase services so Home search results open valid detail records.
+  // Load only matching service summaries when the Home search is used.
   useEffect(() => {
-    fetchAllServices()
-      .then((services) => {
-        const sorted = [...services].sort((a: any, b: any) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
-        setHomeSearchServices(sorted);
-      })
-      .catch((error) => {
-        console.warn('Failed to load Home search services:', error);
-        setHomeSearchServices([]);
-      })
-      .finally(() => setHomeSearchLoading(false));
-  }, []);
+    const query = searchQuery.trim();
+    if (!query) {
+      setHomeSearchServices([]);
+      setHomeSearchLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setHomeSearchLoading(true);
+    const timeout = setTimeout(() => {
+      searchMarketplace<any>({ kind: 'services', query, pageSize: 5 })
+        .then((response) => {
+          if (!cancelled) setHomeSearchServices(response.results);
+        })
+        .catch((error) => {
+          console.warn('Failed to search Home services:', error);
+          if (!cancelled) setHomeSearchServices([]);
+        })
+        .finally(() => {
+          if (!cancelled) setHomeSearchLoading(false);
+        });
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [searchQuery]);
 
   // 2. Fetch real services from the marketplace API
   useEffect(() => {
@@ -648,6 +664,11 @@ export default function EventApp() {
 
   const onRefresh = async () => {
     setRefreshing(true);
+    fetchMarketplaceServiceCountFromFirebase()
+      .then(setServiceCount)
+      .catch((error) => {
+        console.error('Error refreshing Firebase marketplace service count:', error);
+      });
     try {
       const [servicesData, ticketsData] = await Promise.all([
         fetchServices(),
@@ -781,16 +802,6 @@ export default function EventApp() {
     }
   };
 
-  const headerTranslateY = headerAnimation.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-50, 0],
-  });
-
-  const headerOpacity = headerAnimation.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, 1],
-  });
-
   // UI helper functions
   const getTimeOfDay = () => {
     const hour = new Date().getHours();
@@ -822,16 +833,13 @@ export default function EventApp() {
       <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
       <View style={{ flex: 1, paddingBottom: 20 }}>
         {/* Enhanced Header Section */}
-        <Animated.View style={[styles.enhancedHeader, {
-          transform: [{ translateY: headerTranslateY }],
-          opacity: headerOpacity,
-        }]}>
+        <View style={styles.enhancedHeader}>
 
 
           {/* Enhanced Search Bar */}
           <View style={styles.enhancedSearchContainer}>
             <View style={styles.searchInputContainer}>
-              <Icon name="search" size={20} color="#9ca3af" style={styles.searchIcon} />
+              <Icon name="search" size={18} color="#9ca3af" style={styles.searchIcon} />
               <TextInput
                 style={styles.enhancedSearchInput}
                 placeholder="Search services..."
@@ -854,7 +862,7 @@ export default function EventApp() {
                   <TouchableOpacity
                     key={String(service.id)}
                     style={styles.homeSearchResult}
-                    onPress={() => handleOpenHomeService(service.id)}
+                    onPress={() => handleOpenHomeService(service.id, service.userId)}
                     activeOpacity={0.7}
                   >
                     <View style={styles.homeSearchResultText}>
@@ -876,10 +884,10 @@ export default function EventApp() {
               </View>
             )}
           </View>
-        </Animated.View>
+        </View>
 
           <View style={[styles.mainContent, searchQuery.trim() ? {
-            marginTop: 150 + Math.max(1, matchingHomeServices.length) * 56 + 16,
+            marginTop: 106 + Math.max(1, matchingHomeServices.length) * 56 + 16,
           } : null]}>
           <View style={styles.enhancedNavigationSection}>
             {/* Quick Stats */}
@@ -893,7 +901,7 @@ export default function EventApp() {
               <Text style={styles.statLabel}>Artists</Text>
             </View>
             <View style={styles.statItem}>
-              <Text style={styles.statNumber}>{services.length}</Text>
+              <Text style={styles.statNumber}>{serviceCount}</Text>
               <Text style={styles.statLabel}>Services</Text>
             </View>
             </View>
@@ -1021,7 +1029,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    paddingTop: 50,
+    paddingTop: 32,
     paddingBottom: 20,
     paddingHorizontal: 20,
     backgroundColor: '#ffffff',
@@ -1125,15 +1133,20 @@ const styles = StyleSheet.create({
 
   // Enhanced Search Styles
   enhancedSearchContainer: {
+    width: '100%',
     position: 'relative',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   searchInputContainer: {
+    width: '100%',
+    height: 46,
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#f8fafc',
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 0,
     borderWidth: 1,
     borderColor: '#e2e8f0',
     shadowColor: '#64748b',
@@ -1143,13 +1156,20 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   searchIcon: {
-    marginRight: 12,
+    marginRight: 10,
   },
   enhancedSearchInput: {
     flex: 1,
-    fontSize: 16,
+    height: 40,
+    paddingVertical: 0,
+    includeFontPadding: false,
+    fontSize: 15,
+    lineHeight: 20,
     color: '#0f172a',
     fontWeight: '500',
+    textAlignVertical: 'center',
+    backgroundColor: 'transparent',
+    alignSelf: 'center',
   },
   clearButton: {
     padding: 4,
@@ -1157,7 +1177,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   homeSearchResults: {
+    width: '100%',
     marginTop: 8,
+    alignSelf: 'center',
     backgroundColor: '#ffffff',
     borderWidth: 1,
     borderColor: '#e2e8f0',
@@ -1199,7 +1221,7 @@ const styles = StyleSheet.create({
   // Enhanced Main Content
   mainContent: {
     flex: 1,
-    marginTop: 150,
+    marginTop: 114,
   },
   enhancedNavigationSection: {
     flex: 1,

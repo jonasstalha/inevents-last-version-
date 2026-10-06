@@ -214,7 +214,7 @@ export default function Ticket() {
       setActiveTab('createService');
 
       try {
-        const service = await fetchServiceByIdFromFirebase(serviceId);
+        const service = await fetchServiceByIdFromFirebase(serviceId, user?.uid);
         if (service) {
           const resolvedLocation = service.locationName || service.location || service.city || '';
           setServiceForm((prev) => ({
@@ -296,6 +296,7 @@ export default function Ticket() {
       mediaTypes: ['videos'],
       allowsEditing: true,
       quality: 0.8,
+      videoExportPreset: ImagePicker.VideoExportPreset.H264_960x540,
       videoMaxDuration: 60,
     });
     if (!result.canceled && result.assets && result.assets.length > 0) {
@@ -595,6 +596,11 @@ export default function Ticket() {
   };
 
   const handleServiceSubmit = async () => {
+    if (!serviceForm.category?.trim()) {
+      setServiceError('Please select a service category.');
+      return;
+    }
+
     // Either location text OR selected region/city works
     if (!serviceForm.title || !serviceForm.locationName) {
       setServiceError('Please enter a location and select a region.');

@@ -178,39 +178,40 @@ export const addServiceToFirebase = async (artistId: string, service: ServiceDat
       console.log('[addServiceToFirebase] Service added with generated ID:', docRef.id);
     }
     
-    // Now upload images if they exist
-    let imageUrls: string[] = [];
-    if (service.images && service.images.length > 0) {
-      console.log('[addServiceToFirebase] Uploading images to Firebase Storage...');
-      console.log('[addServiceToFirebase] Image URIs:', service.images);
-      
-      try {
-        // If the image URIs are already remote download URLs, skip re-upload
-        const first = service.images[0];
-        const allAreUrls = service.images.every((u: string) => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://')));
-        if (allAreUrls) {
-          console.log('[addServiceToFirebase] Images are already URLs; skipping upload');
-          imageUrls = service.images as string[];
-        } else {
-          // Convert image URIs to ImagePickerAsset format for uploadServiceImages
-          const imageAssets = service.images.map((uri, index) => ({
-            uri,
-            width: 0,
-            height: 0,
-            type: 'image' as const,
-            fileName: `image_${index}.jpg`,
-          }));
-          imageUrls = await uploadServiceImages(imageAssets, artistId, serviceId || docRef.id);
-          console.log('[addServiceToFirebase] Images uploaded successfully, URLs:', imageUrls);
+    // Start image uploads before video uploads so the transfers overlap.
+    const imageUploadPromise = (async () => {
+      let imageUrls: string[] = [];
+      if (service.images && service.images.length > 0) {
+        console.log('[addServiceToFirebase] Uploading images to Firebase Storage...');
+        console.log('[addServiceToFirebase] Image URIs:', service.images);
+
+        try {
+          // If the image URIs are already remote download URLs, skip re-upload
+          const allAreUrls = service.images.every((u: string) => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://')));
+          if (allAreUrls) {
+            console.log('[addServiceToFirebase] Images are already URLs; skipping upload');
+            imageUrls = service.images as string[];
+          } else {
+            // Convert image URIs to ImagePickerAsset format for uploadServiceImages
+            const imageAssets = service.images.map((uri, index) => ({
+              uri,
+              width: 0,
+              height: 0,
+              type: 'image' as const,
+              fileName: `image_${index}.jpg`,
+            }));
+            imageUrls = await uploadServiceImages(imageAssets, artistId, serviceId || docRef.id);
+            console.log('[addServiceToFirebase] Images uploaded successfully, URLs:', imageUrls);
+          }
+        } catch (uploadError) {
+          console.error('[addServiceToFirebase] Error uploading images:', uploadError);
+          // Don't throw - service was created, just without images
         }
-        
-      } catch (uploadError) {
-        console.error('[addServiceToFirebase] Error uploading images:', uploadError);
-        // Don't throw - service was created, just without images
+      } else {
+        console.log('[addServiceToFirebase] No images to upload');
       }
-    } else {
-      console.log('[addServiceToFirebase] No images to upload');
-    }
+      return imageUrls;
+    })();
     
     // Upload video if provided
     let videoUrl: string | undefined;
@@ -266,6 +267,8 @@ export const addServiceToFirebase = async (artistId: string, service: ServiceDat
     } else {
       console.log('[addServiceToFirebase] No videos array to upload');
     }
+
+    const imageUrls = await imageUploadPromise;
 
     // Update the service document with media URLs
     const updateData: any = {};

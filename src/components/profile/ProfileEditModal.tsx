@@ -2,7 +2,7 @@ import { Theme } from '@/src/constants/theme';
 import { ProfileUpdateData, updateUserProfile, uploadProfileImage } from '@/src/firebase/profileService';
 import * as ImagePicker from 'expo-image-picker';
 import { getAuth } from 'firebase/auth';
-import { AlertCircle, Briefcase, Camera, CheckCircle, Eye, EyeOff, FileText, Lock, Mail, MapPin, Phone, Tag, User, X } from 'lucide-react-native';
+import { AlertCircle, Briefcase, Camera, CheckCircle, Eye, EyeOff, FileText, Lock, Mail, MapPin, Phone, Tag, Trash2, User, X } from 'lucide-react-native';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, Image, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 
@@ -21,6 +21,8 @@ interface ProfileEditModalProps {
   };
   userRole?: 'client' | 'artist';
   onSuccess: () => void;
+  onDeleteAccount?: () => void;
+  isDeletingAccount?: boolean;
 }
 
 interface ValidationState {
@@ -64,7 +66,9 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
   onClose,
   currentUser,
   userRole = 'client',
-  onSuccess
+  onSuccess,
+  onDeleteAccount,
+  isDeletingAccount = false,
 }) => {
   // Form state
   const [name, setName] = useState(currentUser.name || '');
@@ -729,6 +733,18 @@ export const ProfileEditModal: React.FC<ProfileEditModalProps> = ({
                 {renderValidationMessage(passwordValidation)}
               </View>
             )}
+            {userRole === 'client' && onDeleteAccount && (
+              <TouchableOpacity
+                style={[styles.deleteAccountButton, isDeletingAccount && styles.deleteAccountButtonDisabled]}
+                onPress={onDeleteAccount}
+                disabled={isDeletingAccount}
+              >
+                <Trash2 size={18} color={Theme.colors.error} />
+                <Text style={styles.deleteAccountText}>
+                  {isDeletingAccount ? 'Deleting Account...' : 'Delete Account'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </ScrollView>
 
           {/* Footer */}
@@ -899,6 +915,28 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingBottom: Theme.spacing.lg,
+  },
+  deleteAccountButton: {
+    minHeight: 52,
+    marginHorizontal: 20,
+    marginTop: Theme.spacing.md,
+    paddingHorizontal: Theme.spacing.lg,
+    paddingVertical: Theme.spacing.md,
+    borderWidth: 1,
+    borderColor: Theme.colors.error,
+    borderRadius: 8,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: Theme.spacing.sm,
+  },
+  deleteAccountButtonDisabled: {
+    opacity: 0.6,
+  },
+  deleteAccountText: {
+    color: Theme.colors.error,
+    fontSize: 15,
+    fontWeight: '700',
   },
   stepContent: {
     padding: 20,
