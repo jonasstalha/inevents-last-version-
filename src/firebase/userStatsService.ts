@@ -75,6 +75,35 @@ export interface UserStats {
   nextLevelPoints?: number;
 }
 
+const CONFIRMED_ORDER_STATUSES = new Set(['accepted', 'confirmed', 'completed']);
+
+function readOrderField(order: object, field: string): unknown {
+  return field in order ? (order as Record<string, unknown>)[field] : undefined;
+}
+
+function getOrderAmount(order: object): number {
+  const rawAmount =
+    readOrderField(order, 'price') ??
+    readOrderField(order, 'counterOfferPrice') ??
+    readOrderField(order, 'totalPrice') ??
+    readOrderField(order, 'total') ??
+    readOrderField(order, 'clientPrice') ??
+    readOrderField(order, 'budget') ??
+    readOrderField(order, 'amount');
+  const amount = typeof rawAmount === 'number' ? rawAmount : Number(rawAmount);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+export function calculateConfirmedOrderTotalSpent(orders: readonly object[]): number {
+  return orders.reduce((total, order) => (
+    CONFIRMED_ORDER_STATUSES.has(String(
+      readOrderField(order, 'status') ?? readOrderField(order, 'orderStatus') ?? ''
+    ))
+      ? total + getOrderAmount(order)
+      : total
+  ), 0);
+}
+
 /**
  * Fetch user statistics from Firebase collections
  */
@@ -97,15 +126,10 @@ export const fetchUserStatistics = async (userId: string): Promise<UserStats> =>
     
     // Calculate statistics
     const confirmedOrders = orders.filter((order: any) =>
-      order.status === 'accepted' || order.status === 'confirmed' || order.status === 'completed'
+      CONFIRMED_ORDER_STATUSES.has(order.status || order.orderStatus)
     );
     
-    const totalSpent = confirmedOrders.reduce((sum: number, order: any) => {
-      const amount = typeof order.totalPrice === 'number' ? order.totalPrice :
-                     typeof order.total === 'number' ? order.total : 
-                     parseFloat(order.totalPrice || order.total || '0') || 0;
-      return sum + amount;
-    }, 0);
+    const totalSpent = calculateConfirmedOrderTotalSpent(orders);
     
     const points = confirmedOrders.length * 100;
     

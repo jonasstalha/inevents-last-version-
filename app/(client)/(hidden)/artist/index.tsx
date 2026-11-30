@@ -84,11 +84,11 @@ export default function ArtistsScreen() {
   }, []);
 
   const handleBackPress = useCallback(() => {
-    if ((router as any).canGoBack?.()) {
+    if (router.canGoBack()) {
       router.back();
       return;
     }
-    router.replace("/(client)");
+    router.replace("/(client)/(tabs)/home");
   }, [router]);
 
   const loadArtists = async () => {
@@ -347,7 +347,7 @@ const styles = StyleSheet.create({
   searchBar: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#fff",
+    backgroundColor: "#FFFFF0",
     borderRadius: Theme.borderRadius.xl,
     paddingHorizontal: Theme.spacing.md,
     height: 48,
@@ -379,7 +379,7 @@ const styles = StyleSheet.create({
     paddingVertical: Theme.spacing.md,
   },
   categoryButton: {
-    backgroundColor: "#fff",
+    backgroundColor: "#FFFFF0",
     paddingVertical: Theme.spacing.sm,
     paddingHorizontal: Theme.spacing.md,
     borderRadius: Theme.borderRadius.xl,

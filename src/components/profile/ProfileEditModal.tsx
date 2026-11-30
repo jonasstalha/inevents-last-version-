@@ -824,7 +824,7 @@ const styles = StyleSheet.create({
     padding: Theme.spacing.lg,
   },
   modalContainer: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderRadius: 20,
     width: '95%',
     height: '85%',
@@ -842,7 +842,7 @@ const styles = StyleSheet.create({
     padding: 20,
     borderBottomWidth: 1,
     borderBottomColor: '#E0E0E0',
-    backgroundColor: '#F8F8F8',
+    backgroundColor: '#FFFFF0',
   },
   headerTitleContainer: {
     flexDirection: 'row',
@@ -852,7 +852,7 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontWeight: 'bold',
     fontSize: 18,
-    color: '#111111',
+    color: '#042C57',
     marginLeft: 8,
   },
   closeButton: {
@@ -945,7 +945,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontWeight: 'bold',
     fontSize: 18,
-    color: '#111111',
+    color: '#042C57',
     marginBottom: 8,
   },
   sectionSubtitle: {
@@ -1014,7 +1014,7 @@ const styles = StyleSheet.create({
   inputLabel: {
     fontWeight: '600',
     fontSize: 14,
-    color: '#111111',
+    color: '#042C57',
     marginLeft: 8,
     flex: 1,
   },
@@ -1024,8 +1024,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
     fontSize: 16,
-    color: '#111111',
-    backgroundColor: '#F8F8F8',
+    color: '#042C57',
+    backgroundColor: '#FFFFF0',
     minHeight: 48,
   },
   multilineInput: {
@@ -1109,7 +1109,7 @@ const styles = StyleSheet.create({
   modalFooter: {
     borderTopWidth: 1,
     borderTopColor: '#E0E0E0',
-    backgroundColor: '#F8F8F8',
+    backgroundColor: '#FFFFF0',
   },
   footerButtons: {
     flexDirection: 'row',
@@ -1129,7 +1129,7 @@ const styles = StyleSheet.create({
   cancelButtonText: {
     fontWeight: '600',
     fontSize: 16,
-    color: '#111111',
+    color: '#042C57',
     textAlign: 'center',
   },
   backButton: {
@@ -1137,7 +1137,7 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#8A2BE2',
+    borderColor: '#4C4EC7',
     marginRight: 8,
     minHeight: 48,
     justifyContent: 'center',
@@ -1145,12 +1145,12 @@ const styles = StyleSheet.create({
   backButtonText: {
     fontWeight: '600',
     fontSize: 16,
-    color: '#8A2BE2',
+    color: '#4C4EC7',
     textAlign: 'center',
   },
   nextButton: {
     flex: 1,
-    backgroundColor: '#8A2BE2',
+    backgroundColor: '#4C4EC7',
     padding: 16,
     borderRadius: 12,
     marginLeft: 8,
@@ -1165,7 +1165,7 @@ const styles = StyleSheet.create({
   },
   saveButton: {
     flex: 1,
-    backgroundColor: '#8A2BE2',
+    backgroundColor: '#4C4EC7',
     padding: 16,
     borderRadius: 12,
     marginLeft: 8,

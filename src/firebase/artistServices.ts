@@ -1,5 +1,5 @@
 import { ImagePickerAsset } from 'expo-image-picker';
-import { addDoc, collection, doc, getDoc, getDocs, getFirestore, query, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, getFirestore, onSnapshot, query, serverTimestamp, updateDoc, where } from 'firebase/firestore';
 import { getDownloadURL, ref as storageRef } from 'firebase/storage';
 import { Gig, GigInput } from '../models/types';
 import { storage } from './firebaseConfig';
@@ -85,32 +85,44 @@ export const migrateLegacyServiceMediaUrlsForArtist = async (artistId: string) =
 };
 
 // Fetch all services (gigs) for a given artist
+const mapArtistService = (artistId: string, id: string, data: Record<string, any>): Gig => ({
+  id,
+  artistId,
+  title: data.title || '',
+  description: data.description || '',
+  basePrice: data.basePrice || 0,
+  images: data.images || [],
+  video: data.video,
+  category: data.category || '',
+  options: data.options || [],
+  extras: data.extras || data.addOns || [],
+  rating: data.rating || 0,
+  reviewCount: data.reviewCount || 0,
+  createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
+  orders: data.orders || [],
+});
+
 export const fetchServicesByArtistId = async (artistId: string): Promise<Gig[]> => {
   const db = getFirestore();
   const servicesRef = collection(db, 'users', artistId, 'services');
   const q = query(servicesRef);
   const querySnapshot = await getDocs(q);
-  const gigs: Gig[] = [];
-  querySnapshot.forEach((doc) => {
-    const data = doc.data();
-    gigs.push({
-      id: doc.id,
-      artistId: artistId,
-      title: data.title || '',
-      description: data.description || '',
-      basePrice: data.basePrice || 0,
-      images: data.images || [],
-      video: data.video,
-      category: data.category || '',
-      options: data.options || [],
-      extras: data.extras || data.addOns || [],
-      rating: data.rating || 0,
-      reviewCount: data.reviewCount || 0,
-      createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
-      orders: data.orders || [],
-    });
-  });
-  return gigs;
+  return querySnapshot.docs.map((serviceDoc) =>
+    mapArtistService(artistId, serviceDoc.id, serviceDoc.data()),
+  );
+};
+
+export const listenServicesByArtistId = (
+  artistId: string,
+  onNext: (services: Gig[]) => void,
+  onError?: (error: Error) => void,
+) => {
+  const servicesRef = collection(getFirestore(), 'users', artistId, 'services');
+  return onSnapshot(query(servicesRef), (snapshot) => {
+    onNext(snapshot.docs.map((serviceDoc) =>
+      mapArtistService(artistId, serviceDoc.id, serviceDoc.data()),
+    ));
+  }, onError);
 };
 
 /**
@@ -147,58 +159,56 @@ export const createServiceWithImages = async (
       rating: 0,
       reviewCount: 0,
       orders: [],
+      status: 'active',
+      visibility: 'public',
+      viewCount: 0,
     });
     console.log('[ArtistServices] Firestore document created with ID:', docRef.id);
     
-    // Now upload the images with the new service ID
-    console.log('[ArtistServices] Starting image upload...');
-    const imageUrls = await uploadServiceImages(imageAssets, artistId, docRef.id);
-    console.log('[ArtistServices] Image upload completed, URLs:', imageUrls);
-    
-    // Upload video if provided
-    let videoUrl: string | undefined;
-    if (videoAsset) {
-      console.log('[ArtistServices] Starting video upload...');
-      videoUrl = await uploadServiceVideo(videoAsset, artistId, docRef.id);
-      console.log('[ArtistServices] Video upload completed, URL:', videoUrl);
-    }
-    
-    // Update the service with the image and video URLs and extras alias when present
-    const updateData: any = {
-      images: imageUrls,
-      image: imageUrls[0] || null,
-      cover: imageUrls[0] || null,
-    };
-    if (serviceData.extras !== undefined) {
-      updateData.extras = serviceData.extras;
-      updateData.addOns = serviceData.extras;
-    }
-    if (videoUrl) {
-      updateData.video = videoUrl;
-    }
-    await updateDoc(docRef, updateData);
-    
-    // Fetch the updated service
-    const updatedServiceDoc = await getDoc(docRef);
-    const updatedServiceData = updatedServiceDoc.data();
-    
-    // Return the complete service
-    return {
+    const createdService: Gig = {
       id: docRef.id,
       artistId,
-      title: updatedServiceData?.title || serviceData.title,
-      description: updatedServiceData?.description || serviceData.description,
-      basePrice: updatedServiceData?.basePrice || serviceData.basePrice,
-      images: updatedServiceData?.images || imageUrls,
-      video: updatedServiceData?.video || videoUrl,
-      category: updatedServiceData?.category || serviceData.category,
-      options: updatedServiceData?.options || serviceData.options,
-      extras: updatedServiceData?.extras || serviceData.extras || [],
+      title: serviceData.title,
+      description: serviceData.description,
+      basePrice: serviceData.basePrice,
+      images: [],
+      video: undefined,
+      category: serviceData.category,
+      options: serviceData.options,
+      extras: serviceData.extras || [],
       rating: 0,
       reviewCount: 0,
       createdAt: new Date(),
       orders: [],
     };
+
+    void (async () => {
+      try {
+        console.log('[ArtistServices] Starting background media upload...');
+        const [uploadedImages, videoUrl] = await Promise.all([
+          uploadServiceImages(imageAssets, artistId, docRef.id),
+          videoAsset ? uploadServiceVideo(videoAsset, artistId, docRef.id) : Promise.resolve(undefined),
+        ]);
+        const imageUrls = uploadedImages.images;
+        const updateData: Record<string, unknown> = {
+          images: imageUrls,
+          thumbnails: uploadedImages.thumbnails,
+          image: imageUrls[0] || null,
+          cover: imageUrls[0] || null,
+        };
+        if (serviceData.extras !== undefined) {
+          updateData.extras = serviceData.extras;
+          updateData.addOns = serviceData.extras;
+        }
+        if (videoUrl) updateData.video = videoUrl;
+        await updateDoc(docRef, updateData);
+        console.log('[ArtistServices] Background media upload completed:', docRef.id);
+      } catch (error) {
+        console.error('[ArtistServices] Background service media upload failed:', error);
+      }
+    })();
+
+    return createdService;
   } catch (error) {
     console.error('Error creating service with images:', error);
     throw error;
@@ -248,13 +258,23 @@ export const updateServiceWithImages = async (
     
     const currentService = serviceDoc.data() as Gig;
     let updatedImages = [...(currentService.images || [])];
+    const storedThumbnails = Array.isArray(currentService.thumbnails) ? currentService.thumbnails : [];
+    let updatedThumbnails = updatedImages.map((_, index) => storedThumbnails[index] || null);
     let updatedVideo = currentService.video;
     
     // Delete images if specified
     for (const imageUrl of imagesToDelete) {
       console.log('[ArtistServices] Deleting image:', imageUrl);
       await deleteServiceImage(imageUrl);
-      updatedImages = updatedImages.filter(url => url !== imageUrl);
+      const matchingIndexes = updatedImages
+        .map((url, index) => url === imageUrl ? index : -1)
+        .filter(index => index !== -1);
+      for (const index of matchingIndexes.reverse()) {
+        const thumbnailUrl = updatedThumbnails[index];
+        if (thumbnailUrl) await deleteServiceImage(thumbnailUrl);
+        updatedImages.splice(index, 1);
+        updatedThumbnails.splice(index, 1);
+      }
     }
     
     // Delete video if specified
@@ -267,9 +287,10 @@ export const updateServiceWithImages = async (
     // Upload new images
     if (newImageAssets.length > 0) {
       console.log('[ArtistServices] Uploading new images...');
-      const newImageUrls = await uploadServiceImages(newImageAssets, artistId, serviceId);
-      console.log('[ArtistServices] New images uploaded, URLs:', newImageUrls);
-      updatedImages = [...updatedImages, ...newImageUrls];
+      const newImageData = await uploadServiceImages(newImageAssets, artistId, serviceId);
+      console.log('[ArtistServices] New images uploaded, count:', newImageData.images.length);
+      updatedImages = [...updatedImages, ...newImageData.images];
+      updatedThumbnails = [...updatedThumbnails, ...newImageData.thumbnails];
     }
     
     // Upload new video if provided
@@ -288,6 +309,7 @@ export const updateServiceWithImages = async (
     const updateData: any = {
       ...serviceData,
       images: updatedImages,
+      thumbnails: updatedThumbnails,
       image: updatedImages[0] || null,
       cover: updatedImages[0] || null,
       updatedAt: serverTimestamp(),
@@ -320,6 +342,7 @@ export const updateServiceWithImages = async (
       description: updatedServiceData?.description || currentService.description,
       basePrice: updatedServiceData?.basePrice || currentService.basePrice,
       images: updatedServiceData?.images || updatedImages,
+      thumbnails: updatedThumbnails,
       video: updatedServiceData?.video || updatedVideo,
       category: updatedServiceData?.category || currentService.category,
       options: updatedServiceData?.options || currentService.options,
@@ -336,7 +359,7 @@ export const updateServiceWithImages = async (
 };
 
 /**
- * Delete a service and all its associated images and video
+ * Delete a service and its media while preserving its order history
  * @param artistId ID of the artist who owns the service
  * @param serviceId ID of the service to delete
  */
@@ -357,11 +380,13 @@ export const deleteServiceWithImages = async (
     
     const serviceData = serviceDoc.data();
     const images = serviceData.images || [];
+    const thumbnails = Array.isArray(serviceData.thumbnails) ? serviceData.thumbnails : [];
     const video = serviceData.video;
     
     // Delete all images from storage
-    for (const imageUrl of images) {
+    for (const [index, imageUrl] of images.entries()) {
       await deleteServiceImage(imageUrl);
+      if (thumbnails[index]) await deleteServiceImage(thumbnails[index]);
     }
     
     // Delete video if exists
@@ -369,26 +394,7 @@ export const deleteServiceWithImages = async (
       await deleteServiceVideo(video);
     }
 
-    const globalOrdersRef = collection(db, 'orders');
-    const [serviceOrdersByServiceId, serviceOrdersByGigId, artistOrdersSnapshot] = await Promise.all([
-      getDocs(query(globalOrdersRef, where('serviceId', '==', serviceId))),
-      getDocs(query(globalOrdersRef, where('gigId', '==', serviceId))),
-      getDocs(collection(db, 'users', artistId, 'orders')),
-    ]);
-
-    const orderRefs = new Map<string, any>();
-    [...serviceOrdersByServiceId.docs, ...serviceOrdersByGigId.docs, ...artistOrdersSnapshot.docs]
-      .forEach((orderSnapshot) => {
-        const orderData = orderSnapshot.data() as any;
-        if (orderData.serviceId === serviceId || orderData.gigId === serviceId) {
-          orderRefs.set(orderSnapshot.ref.path, orderSnapshot.ref);
-        }
-      });
-
-    const deletionBatch = writeBatch(db);
-    deletionBatch.delete(serviceRef);
-    orderRefs.forEach((orderRef) => deletionBatch.delete(orderRef));
-    await deletionBatch.commit();
+    await deleteDoc(serviceRef);
   } catch (error) {
     console.error('Error deleting service with images:', error);
     throw error;

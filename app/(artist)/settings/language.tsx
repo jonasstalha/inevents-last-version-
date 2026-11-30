@@ -48,7 +48,7 @@ const LanguagePage = () => {
     <>
       <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: Platform.OS === 'ios' ? 180 : 160 }}>
         <LinearGradient
-          colors={['#667eea', '#764ba2']}
+          colors={['#4C4EC7', '#4C4EC7']}
           style={styles.header}
         >
           <TouchableOpacity onPress={handleBack} style={styles.backButton}>
@@ -59,13 +59,13 @@ const LanguagePage = () => {
 
         <View style={styles.quickActions}>
           <TouchableOpacity style={styles.quickActionButton} onPress={showComingSoonPrompt}>
-            <LinearGradient colors={['#667eea', '#764ba2']} style={styles.quickActionGradient}>
+            <LinearGradient colors={['#4C4EC7', '#4C4EC7']} style={styles.quickActionGradient}>
               <Ionicons name="language-outline" size={24} color="#ffffff" />
               <Text style={styles.quickActionText}>Change Language</Text>
             </LinearGradient>
           </TouchableOpacity>
           <TouchableOpacity style={styles.quickActionButton} onPress={showComingSoonPrompt}>
-            <LinearGradient colors={['#f093fb', '#f5576c']} style={styles.quickActionGradient}>
+            <LinearGradient colors={['#4C4EC7', '#042C57']} style={styles.quickActionGradient}>
               <Ionicons name="globe-outline" size={24} color="#ffffff" />
               <Text style={styles.quickActionText}>Auto Detect</Text>
             </LinearGradient>
@@ -73,7 +73,7 @@ const LanguagePage = () => {
         </View>
 
         <View style={styles.sectionCard}>
-          <LinearGradient colors={['#667eea', '#764ba2']} style={styles.sectionHeader}>
+          <LinearGradient colors={['#4C4EC7', '#4C4EC7']} style={styles.sectionHeader}>
             <Ionicons name="language" size={20} color="#ffffff" />
             <Text style={styles.sectionTitle}>Available Languages</Text>
           </LinearGradient>
@@ -97,9 +97,9 @@ const LanguagePage = () => {
         </View>
 
         <View style={styles.sectionCard}>
-          <LinearGradient colors={['#a8edea', '#fed6e3']} style={styles.sectionHeader}>
-            <Ionicons name="information-circle" size={20} color="#333" />
-            <Text style={[styles.sectionTitle, { color: '#333' }]}>Coming Soon Features</Text>
+          <LinearGradient colors={['#042C57', '#4C4EC7']} style={styles.sectionHeader}>
+            <Ionicons name="information-circle" size={20} color="#042C57" />
+            <Text style={[styles.sectionTitle, { color: '#042C57' }]}>Coming Soon Features</Text>
           </LinearGradient>
           <View style={styles.sectionContent}>
             <Text style={styles.description}>
@@ -144,7 +144,7 @@ const LanguagePage = () => {
               },
             ]}
           >
-            <LinearGradient colors={['#667eea', '#764ba2']} style={styles.modalHeader}>
+            <LinearGradient colors={['#4C4EC7', '#4C4EC7']} style={styles.modalHeader}>
               <Ionicons name="language" size={48} color="#ffffff" />
               <Text style={styles.modalTitle}>Language Settings</Text>
               <Text style={styles.modalSubtitle}>Coming Soon</Text>
@@ -156,15 +156,15 @@ const LanguagePage = () => {
               </Text>
               <View style={styles.featureGrid}>
                 <View style={styles.featureCard}>
-                  <Ionicons name="globe" size={24} color="#667eea" />
+                  <Ionicons name="globe" size={24} color="#4C4EC7" />
                   <Text style={styles.featureTitle}>Global Reach</Text>
                 </View>
                 <View style={styles.featureCard}>
-                  <Ionicons name="flash" size={24} color="#f093fb" />
+                  <Ionicons name="flash" size={24} color="#4C4EC7" />
                   <Text style={styles.featureTitle}>Instant Switch</Text>
                 </View>
                 <View style={styles.featureCard}>
-                  <Ionicons name="location" size={24} color="#4facfe" />
+                  <Ionicons name="location" size={24} color="#4C4EC7" />
                   <Text style={styles.featureTitle}>Auto Detection</Text>
                 </View>
                 <View style={styles.featureCard}>
@@ -175,7 +175,7 @@ const LanguagePage = () => {
             </View>
 
             <TouchableOpacity style={styles.modalCloseButton} onPress={hideComingSoonModal}>
-              <LinearGradient colors={['#667eea', '#764ba2']} style={styles.modalCloseGradient}>
+              <LinearGradient colors={['#4C4EC7', '#4C4EC7']} style={styles.modalCloseGradient}>
                 <Text style={styles.modalCloseText}>Got it!</Text>
               </LinearGradient>
             </TouchableOpacity>
@@ -237,7 +237,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   sectionCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     margin: 16,
     borderRadius: 20,
     overflow: 'hidden',
@@ -277,7 +277,7 @@ const styles = StyleSheet.create({
   languageName: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#2d3748',
+    color: '#042C57',
     marginBottom: 4,
   },
   languageCode: {
@@ -285,7 +285,7 @@ const styles = StyleSheet.create({
     color: '#718096',
   },
   comingSoonBadge: {
-    backgroundColor: '#667eea',
+    backgroundColor: '#4C4EC7',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 12,
@@ -306,7 +306,7 @@ const styles = StyleSheet.create({
   },
   featureItem: {
     fontSize: 14,
-    color: '#2d3748',
+    color: '#042C57',
     lineHeight: 20,
   },
   modalOverlay: {
@@ -317,7 +317,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   modalContent: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 24,
     width: '100%',
     maxWidth: 400,
@@ -364,7 +364,7 @@ const styles = StyleSheet.create({
   },
   featureCard: {
     width: '47%',
-    backgroundColor: '#f7fafc',
+    backgroundColor: '#FFFFF0',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
@@ -373,7 +373,7 @@ const styles = StyleSheet.create({
   featureTitle: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#2d3748',
+    color: '#042C57',
     textAlign: 'center',
   },
   modalCloseButton: {

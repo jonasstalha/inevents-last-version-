@@ -1,6 +1,6 @@
 import { useAuth } from '@/src/context/AuthContext';
 import { useRouter } from 'expo-router';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
@@ -16,16 +16,24 @@ const { width, height } = Dimensions.get('window');
 export default function WelcomeScreen() {
   const router = useRouter();
   const { user, loading } = useAuth();
+  const [hasShownWelcome, setHasShownWelcome] = useState(false);
 
   // Animation refs
   const logoAnim = useRef(new Animated.Value(0)).current;
   const sloganAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || hasShownWelcome) return;
+
+    const timeout = setTimeout(() => setHasShownWelcome(true), 3000);
+    return () => clearTimeout(timeout);
+  }, [hasShownWelcome, loading]);
+
+  useEffect(() => {
+    if (loading || !hasShownWelcome) return;
 
     if (!user) {
-      router.replace('/auth');
+      router.replace('/(client)/(tabs)/home');
       return;
     }
 
@@ -40,12 +48,12 @@ export default function WelcomeScreen() {
     }
 
     if (user.role === 'client') {
-      router.replace('/(client)');
+      router.replace('/(client)/(tabs)/home');
       return;
     }
 
     router.replace('/auth');
-  }, [loading, router, user]);
+  }, [hasShownWelcome, loading, router, user]);
 
   useEffect(() => {
     if (loading) return;
@@ -124,7 +132,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#5B5BD6',
+    backgroundColor: '#4C4EC7',
   },
   loadingText: {
     marginTop: 16,
@@ -141,7 +149,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
   },
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'transparent',
   },
   content: {

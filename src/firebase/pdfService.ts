@@ -28,27 +28,27 @@ function buildInvoiceHtml(order: Order, invoice: Invoice): string {
     <meta charset="utf-8" />
     <title>Invoice</title>
     <style>
-      body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #1f2937; margin: 0; padding: 32px; background: #f8fafc; }
+      body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; color: #042C57; margin: 0; padding: 32px; background: #FFFFF0; }
       .container { max-width: 800px; margin: 0 auto; background: #ffffff; border-radius: 24px; box-shadow: 0 24px 60px rgba(15, 23, 42, 0.08); overflow: hidden; }
-      .header { padding: 32px; background: linear-gradient(135deg, #4f46e5 0%, #6366f1 100%); color: #ffffff; }
+      .header { padding: 32px; background: linear-gradient(135deg, #4C4EC7 0%, #4C4EC7 100%); color: #ffffff; }
       .brand { font-size: 28px; font-weight: 800; letter-spacing: 1px; margin-bottom: 8px; }
       .meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
       .meta-block { min-width: 180px; }
       .meta-block h4 { margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: rgba(255,255,255,0.85); }
       .meta-block p { margin: 0; font-size: 16px; color: rgba(255,255,255,0.95); }
       .section { padding: 32px; }
-      .section-title { font-size: 14px; color: #4f46e5; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 16px; }
+      .section-title { font-size: 14px; color: #4C4EC7; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 16px; }
       .grid { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
-      .card { flex: 1 1 240px; background: #eef2ff; border-radius: 16px; padding: 20px; }
-      .card h4 { margin: 0 0 8px 0; font-size: 12px; color: #4338ca; text-transform: uppercase; letter-spacing: 1px; }
+      .card { flex: 1 1 240px; background: #FFFFF0; border-radius: 16px; padding: 20px; }
+      .card h4 { margin: 0 0 8px 0; font-size: 12px; color: #4C4EC7; text-transform: uppercase; letter-spacing: 1px; }
       .card p { margin: 0; font-size: 14px; color: #4b5563; line-height: 1.6; }
       table { width: 100%; border-spacing: 0; margin-top: 24px; }
       th, td { padding: 16px 12px; border-bottom: 1px solid #e5e7eb; text-align: left; }
-      th { background: #f8fafc; font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px; color: #6b7280; }
+      th { background: #FFFFF0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px; color: #6b7280; }
       .total-row td { font-weight: 700; }
       .total-label { color: #374151; }
-      .footer { padding: 24px 32px; background: #f8fafc; color: #6b7280; font-size: 12px; line-height: 1.7; }
-      .footer strong { color: #111827; }
+      .footer { padding: 24px 32px; background: #FFFFF0; color: #6b7280; font-size: 12px; line-height: 1.7; }
+      .footer strong { color: #042C57; }
       .notes { margin-top: 24px; font-size: 14px; color: #374151; }
     </style>
   </head>
@@ -120,7 +120,7 @@ function buildInvoiceHtml(order: Order, invoice: Invoice): string {
             <h4>Amount summary</h4>
             ${(order as any).price != null && (order as any).price !== invoice.total ? `<p class="total-row"><span>Service Price</span><span>${Number((order as any).price).toFixed(2)} ${invoice.currency}</span></p>` : ''}
             ${(order as any).clientPrice != null && (order as any).clientPrice !== invoice.total ? `<p class="total-row"><span>Your Budget</span><span>${Number((order as any).clientPrice).toFixed(2)} ${invoice.currency}</span></p>` : ''}
-            <p class="total-row" style="font-weight: 800; border-top: 2px solid #4f46e5; padding-top: 8px; margin-top: 8px;">
+            <p class="total-row" style="font-weight: 800; border-top: 2px solid #4C4EC7; padding-top: 8px; margin-top: 8px;">
               <span>Total</span><span>${invoice.total.toFixed(2)} ${invoice.currency}</span>
             </p>
           </div>

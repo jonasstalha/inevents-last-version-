@@ -2,7 +2,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as ImagePicker from 'expo-image-picker';
 import * as Linking from 'expo-linking';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { ChevronRight, RefreshCw } from 'lucide-react-native';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -26,7 +26,11 @@ import {
     onSnapshot,
 } from '@/src/firebase/firebaseConfig';
 import { updateProfileWithImage } from '@/src/firebase/profileService';
-import { recalculateUserStatistics, UserStats } from '@/src/firebase/userStatsService';
+import {
+  loadStoredStatistics,
+  recalculateUserStatistics,
+  UserStats,
+} from '@/src/firebase/userStatsService';
 import { AUTH_PENDING_REDIRECT_KEY } from '@/src/utils/requireAuth';
 
 export default function ProfileScreen() {
@@ -36,7 +40,6 @@ export default function ProfileScreen() {
   const [profileImage, setProfileImage] = useState<string | null>(null);
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [statsLoading, setStatsLoading] = useState(true);
-  const [syncing, setSyncing] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
 
   const [stats, setStats] = useState<UserStats>({
@@ -60,7 +63,7 @@ export default function ProfileScreen() {
     }
   }, [user?.uid]);
 
-  const syncLiveStats = () => {
+  const syncLiveStats = useCallback(() => {
     if (!user?.uid) return () => {};
     // Watch userStatistics/{uid}
     const statsUnsub = onSnapshot(
@@ -83,7 +86,7 @@ export default function ProfileScreen() {
     return () => {
       statsUnsub();
     };
-  };
+  }, [user?.uid]);
 
   // ── auth redirect ─────────────────────────────────────────────────────────
   const [needsLogin, setNeedsLogin] = useState(false);
@@ -112,31 +115,33 @@ export default function ProfileScreen() {
   // ── live data sync (runs once per mount for this user) ────────────────────
   useEffect(() => {
     if (!user?.uid) return;
-    setSyncing(true);
+    let active = true;
     setStatsLoading(true);
 
-    // refresh AuthContext user from Firestore so name/image stay current
-    refreshUser().finally(() => setSyncing(false));
-
-    // Load initial statistics
-    refreshUserStats();
     const unsubStats = syncLiveStats();
+    loadStoredStatistics(user.uid)
+      .then(async (stored) => {
+        if (!active) return;
+        if (stored) {
+          setStats(stored);
+          return;
+        }
+
+        const calculated = await recalculateUserStatistics(user.uid);
+        if (active) setStats(calculated);
+      })
+      .catch((error) => {
+        console.error('Error loading profile statistics:', error);
+      })
+      .finally(() => {
+        if (active) setStatsLoading(false);
+      });
 
     return () => {
+      active = false;
       if (typeof unsubStats === 'function') unsubStats();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.uid]);
-
-  // ── refresh every time profile tab gains focus ────────────────────────────
-  useFocusEffect(
-    useCallback(() => {
-      if (!user?.uid) return;
-      // Quick refetch — live listeners will already show the latest values,
-      // this is a safety net to force a full recalculation
-      refreshUser().catch(console.error);
-    }, [user?.uid, refreshUser]),
-  );
+  }, [user?.uid, syncLiveStats]);
 
   // ── logout ───────────────────────────────────────────────────────────────
   const handleLogout = () => {
@@ -253,8 +258,6 @@ export default function ProfileScreen() {
   const handleProfileUpdateSuccess = async () => {
     // Refresh AuthContext user (name/image/phonenumber)
     await refreshUser();
-    // Full recalculation; live listeners will keep state in sync from here
-    await refreshUserStats();
   };
 
   // ── activity点点点 helpers ────────────────────────────────────────────────
@@ -263,13 +266,11 @@ export default function ProfileScreen() {
   const displayImage = profileImage || (user as any)?.profileImage || (user as any)?.photoURL || null;
 
   // ── auth guard ────────────────────────────────────────────────────────────
-  if (authLoading || syncing) {
+  if (authLoading) {
     return (
       <View style={styles.authCheckContainer}>
         <ActivityIndicator size="large" color={Theme.colors.primary} />
-        <Text style={styles.authCheckText}>
-          {authLoading ? 'Checking authentication…' : 'Loading profile…'}
-        </Text>
+        <Text style={styles.authCheckText}>Checking authentication…</Text>
       </View>
     );
   }
@@ -278,7 +279,7 @@ export default function ProfileScreen() {
     try {
       await AsyncStorage.setItem(
         AUTH_PENDING_REDIRECT_KEY,
-        JSON.stringify({ pathname: '/profile' }),
+        JSON.stringify({ pathname: '/(client)/(tabs)/profile' }),
       );
     } catch (error) {
       console.warn('Failed to save pending profile redirect:', error);

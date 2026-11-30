@@ -20,7 +20,7 @@ export async function getInvoiceByOrderId(orderId: string): Promise<Invoice | nu
   const invoiceRef = doc(db, 'invoices', orderId);
   const invoiceSnap = await getDoc(invoiceRef);
   if (!invoiceSnap.exists()) return null;
-  return { id: invoiceSnap.id, ...(invoiceSnap.data() as Invoice) };
+  return { ...(invoiceSnap.data() as Invoice), id: invoiceSnap.id };
 }
 
 export async function uploadInvoicePdfFile(invoiceId: string, localUri: string): Promise<string> {

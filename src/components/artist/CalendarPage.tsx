@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { getAuth } from 'firebase/auth';
-import { collection, getDocs, getFirestore, query, where } from 'firebase/firestore';
+import { collection, getFirestore, onSnapshot, query, where } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Image, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { fetchServicesByArtistId } from '../../firebase/artistServices';
 import { createInvoiceForOrder } from '../../firebase/invoiceService';
-import { confirmOrder, rejectOrder, sendCounterOffer, sendOrderUpdateNotification, warnClientCancellation } from '../../firebase/orderService';
+import { confirmOrder, normalizeOrderStatus, rejectOrder, sendCounterOffer, warnClientCancellation } from '../../firebase/orderService';
+import { sortCompletedOrders } from '../../utils/timestamps';
 
 interface Order {
   id: string;
@@ -22,9 +23,11 @@ interface Order {
   clientPrice?: number;
   budget?: number;
   message?: string;
-  status: 'pending' | 'confirmed' | 'rejected'  | 'counter_offered' | 'accepted' | 'declined';
+  status: 'pending' | 'confirmed' | 'rejected' | 'counter_offered' | 'accepted' | 'declined' | 'cancelled' | 'completed';
+  currency?: string;
   timestamp?: string;
   createdAt?: string;
+  completedAt?: string;
   eventName?: string;
   quantity?: number;
   ticketType?: string;
@@ -78,9 +81,24 @@ function normalizeOrderTimestamp(value: unknown): string | undefined {
   return Number.isNaN(timestamp) ? undefined : new Date(timestamp).toISOString();
 }
 
+function formatOrderDate(value: string | undefined): string {
+  const timestamp = getOrderTimestamp(value);
+  return Number.isNaN(timestamp) ? 'Unavailable' : new Date(timestamp).toLocaleString();
+}
+
+function getOrderFinalPrice(order: Order): number {
+  if (order.counterOfferPrice != null) return order.counterOfferPrice;
+  if (order.totalPrice != null && order.totalPrice !== (order.clientPrice ?? order.budget)) {
+    return order.totalPrice;
+  }
+  return order.clientPrice ?? order.budget ?? 0;
+}
+
 const CalendarPage = () => {
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
+  const [ordersError, setOrdersError] = useState<string | null>(null);
+  const [ordersView, setOrdersView] = useState<'active' | 'archived'>('active');
   const [filter, setFilter] = useState<'all' | Order['status']>('all');
   const [orderType, setOrderType] = useState<'all' | Order['type']>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,9 +107,14 @@ const CalendarPage = () => {
   const router = useRouter();
 
   useEffect(() => {
-    const fetchOrders = async () => {
+    let isActive = true;
+    let unsubscribe: (() => void) | undefined;
+
+    const subscribeToOrders = async () => {
       try {
         setLoading(true);
+        setOrders([]);
+        setOrdersError(null);
         const db = getFirestore();
         const auth = getAuth();
         const currentUser = auth.currentUser;
@@ -105,77 +128,95 @@ const CalendarPage = () => {
 
         const globalOrdersCol = collection(db, 'orders');
         const globalOrdersQuery = query(globalOrdersCol, where('artistId', '==', currentUser.uid));
-        const [globalOrdersSnapshot, activeServices] = await Promise.all([
-          getDocs(globalOrdersQuery),
-          fetchServicesByArtistId(currentUser.uid),
-        ]);
+        const activeServices = await fetchServicesByArtistId(currentUser.uid);
+        if (!isActive) return;
         const activeServiceIds = new Set(activeServices.map((service) => String(service.id)));
-        
-        console.log('📊 Found', globalOrdersSnapshot.size, 'orders in global collection');
+        unsubscribe = onSnapshot(
+          globalOrdersQuery,
+          (globalOrdersSnapshot) => {
+            if (!isActive) return;
+            console.log('📊 Found', globalOrdersSnapshot.size, 'orders in global collection');
 
-        const ordersData: Order[] = globalOrdersSnapshot.docs.filter((doc) => {
-          const data = doc.data() as any;
-          const isTicketOrder = !!(data.ticketQuantities?.length || data.ticketId || data.ticketName || data.ticketType);
-          if (isTicketOrder) return true;
+            const ordersData: Order[] = globalOrdersSnapshot.docs.filter((orderDoc) => {
+              const data = orderDoc.data() as any;
+              const isTicketOrder = !!(data.ticketQuantities?.length || data.ticketId || data.ticketName || data.ticketType);
+              if (isTicketOrder) return true;
 
-          const serviceId = data.serviceId || data.gigId;
-          return !serviceId || activeServiceIds.has(String(serviceId));
-        }).map(doc => {
-          const data = doc.data() as any;
-          const isTicketOrder = !!(data.ticketQuantities?.length || data.ticketId || data.ticketName || data.ticketType);
-          const resolvedClientName = data.clientInfo?.fullName || data.clientName || 'Unknown Client';
-          const resolvedQuantity = data.quantity || data.totalQuantity || data.ticketQuantities?.reduce((sum: number, ticket: any) => sum + (ticket.quantity || 0), 0);
-          const resolvedTicketType = data.ticketType || data.ticketName || (data.ticketQuantities?.length ? data.ticketQuantities.map((ticket: any) => `${ticket.quantity}x ${ticket.type}`).join(', ') : undefined);
-          const rawStatus = data.status || 'pending';
-          const normalizedStatus = rawStatus === 'accepted' ? 'confirmed' : rawStatus === 'declined' ? 'rejected' : rawStatus;
+              const serviceId = data.serviceId || data.gigId;
+              const status = data.status ?? data.orderStatus;
+              return !serviceId || activeServiceIds.has(String(serviceId)) ||
+                status === 'cancelled' || status === 'completed';
+            }).map(orderDoc => {
+              const data = orderDoc.data() as any;
+              const isTicketOrder = !!(data.ticketQuantities?.length || data.ticketId || data.ticketName || data.ticketType);
+              const resolvedClientName = data.clientInfo?.fullName || data.clientName || 'Unknown Client';
+              const resolvedQuantity = data.quantity || data.totalQuantity || data.ticketQuantities?.reduce((sum: number, ticket: any) => sum + (ticket.quantity || 0), 0);
+              const resolvedTicketType = data.ticketType || data.ticketName || (data.ticketQuantities?.length ? data.ticketQuantities.map((ticket: any) => `${ticket.quantity}x ${ticket.type}`).join(', ') : undefined);
+              const normalizedStatus = normalizeOrderStatus(data.status ?? data.orderStatus);
 
-          return {
-            id: doc.id,
-            type: data.type || (isTicketOrder ? 'ticket' : 'service'),
-            clientName: resolvedClientName,
-            service: data.service || data.gigTitle,
-            serviceTitle: data.serviceTitle,
-            gigTitle: data.gigTitle,
-            date: data.date,
-            time: data.time,
-            price: data.price,
-            totalPrice: data.totalPrice,
-            clientPrice: data.clientPrice,
-            budget: data.budget,
-            message: data.message,
-            status: normalizedStatus,
-            timestamp: normalizeOrderTimestamp(data.timestamp) || normalizeOrderTimestamp(data.createdAt),
-            createdAt: normalizeOrderTimestamp(data.createdAt),
-            eventName: data.eventName,
-            quantity: resolvedQuantity,
-            ticketType: resolvedTicketType,
-            ticketName: data.ticketName,
-            ticketQuantities: data.ticketQuantities,
-            clientInfo: data.clientInfo,
-            clientId: data.clientId,
-            artistId: data.artistId,
-            gigId: data.gigId,
-            counterOfferPrice: data.counterOfferPrice,
-            items: data.items,
-            serviceImage: data.serviceImage || data.cover || data.image || data.coverImage,
-          };
-        });
+              return {
+                id: orderDoc.id,
+                type: data.type || (isTicketOrder ? 'ticket' : 'service'),
+                clientName: resolvedClientName,
+                service: data.service || data.gigTitle,
+                serviceTitle: data.serviceTitle,
+                gigTitle: data.gigTitle,
+                date: data.date,
+                time: data.time,
+                price: data.price,
+                totalPrice: data.totalPrice,
+                clientPrice: data.clientPrice,
+                budget: data.budget,
+                message: data.message,
+                status: normalizedStatus,
+                timestamp: normalizeOrderTimestamp(data.timestamp) || normalizeOrderTimestamp(data.createdAt),
+                createdAt: normalizeOrderTimestamp(data.createdAt),
+                completedAt: normalizeOrderTimestamp(data.completedAt),
+                currency: data.currency || 'MAD',
+                eventName: data.eventName,
+                quantity: resolvedQuantity,
+                ticketType: resolvedTicketType,
+                ticketName: data.ticketName,
+                ticketQuantities: data.ticketQuantities,
+                clientInfo: data.clientInfo,
+                clientId: data.clientId,
+                artistId: data.artistId,
+                gigId: data.gigId,
+                counterOfferPrice: data.counterOfferPrice,
+                items: data.items,
+                serviceImage: data.serviceImage || data.cover || data.image || data.coverImage,
+              };
+            });
 
-        console.log('✅ Loaded', ordersData.length, 'total orders');
-        ordersData.forEach(order => {
-          console.log(`  - Order ${order.id}: ${order.clientName} - ${order.status}`);
-        });
-        
-        setOrders(ordersData);
+            console.log('✅ Loaded', ordersData.length, 'total orders');
+            setOrders(ordersData);
+            setOrdersError(null);
+            setLoading(false);
+          },
+          (error) => {
+            console.error('❌ Error listening to artist orders:', error);
+            if (isActive) {
+              setOrdersError('Unable to load orders. Please try again.');
+              Alert.alert('Error', 'Failed to load orders');
+              setLoading(false);
+            }
+          },
+        );
       } catch (error) {
         console.error('❌ Error fetching orders:', error);
-        Alert.alert('Error', 'Failed to load orders');
-      } finally {
-        setLoading(false);
+        if (isActive) {
+          setOrdersError('Unable to load orders. Please try again.');
+          Alert.alert('Error', 'Failed to load orders');
+          setLoading(false);
+        }
       }
     };
 
-    fetchOrders();
+    subscribeToOrders();
+    return () => {
+      isActive = false;
+      unsubscribe?.();
+    };
   }, []);
 
   const handleAcceptOrder = async (orderId: string) => {
@@ -186,28 +227,10 @@ const CalendarPage = () => {
     }
 
     const previousStatus = order.status;
-    let statusUpdated = false;
     setSavingIds((prev) => [...prev, orderId]);
     setOrders((prev) => prev.map((item) => item.id === orderId ? { ...item, status: 'confirmed' } : item));
     try {
       await confirmOrder(orderId);
-      statusUpdated = true;
-
-      if (order.clientId && order.artistId) {
-        try {
-          await sendOrderUpdateNotification(
-            order.clientId,
-            order.artistId,
-            order.id,
-            order.type === 'gig' ? 'service' : order.type,
-            'confirmed',
-            'Order Confirmed',
-            `Your order for ${order.serviceTitle || order.gigTitle || order.ticketName || 'the service'} is confirmed.`,
-          );
-        } catch (notificationError) {
-          console.warn('Order confirmed but notification failed:', notificationError);
-        }
-      }
 
       try {
         await createInvoiceForOrder(order as any);
@@ -218,9 +241,11 @@ const CalendarPage = () => {
       Alert.alert('Order Confirmed', 'Order accepted successfully!');
     } catch (error) {
       console.error('Failed to confirm order:', error);
-      if (!statusUpdated) {
-        setOrders((prev) => prev.map((item) => item.id === orderId ? { ...item, status: previousStatus } : item));
-      }
+      setOrders((prev) => prev.map((item) =>
+        item.id === orderId && item.status === 'confirmed'
+          ? { ...item, status: previousStatus }
+          : item,
+      ));
       Alert.alert('Error', 'Unable to confirm order.');
     } finally {
       setSavingIds((prev) => prev.filter((id) => id !== orderId));
@@ -235,12 +260,10 @@ const CalendarPage = () => {
     }
 
     const previousStatus = order.status;
-    let statusUpdated = false;
     setSavingIds((prev) => [...prev, orderId]);
     setOrders((prev) => prev.map((item) => item.id === orderId ? { ...item, status: 'rejected' } : item));
     try {
       await rejectOrder(orderId);
-      statusUpdated = true;
 
       let clientDeleted = false;
       if (order.clientId) {
@@ -251,22 +274,6 @@ const CalendarPage = () => {
         }
       }
 
-      if (order.clientId && order.artistId) {
-        try {
-          await sendOrderUpdateNotification(
-            order.clientId,
-            order.artistId,
-            order.id,
-            order.type === 'gig' ? 'service' : order.type,
-            'rejected',
-            'Order Rejected',
-            `Your order for ${order.serviceTitle || order.gigTitle || order.ticketName || 'the service'} was rejected.`,
-          );
-        } catch (notificationError) {
-          console.warn('Order rejected but notification failed:', notificationError);
-        }
-      }
-
       if (clientDeleted) {
         Alert.alert('Client Removed', 'Client account has been removed after 3 cancellation alerts.');
       } else {
@@ -274,9 +281,11 @@ const CalendarPage = () => {
       }
     } catch (error) {
       console.error('Failed to reject order:', error);
-      if (!statusUpdated) {
-        setOrders((prev) => prev.map((item) => item.id === orderId ? { ...item, status: previousStatus } : item));
-      }
+      setOrders((prev) => prev.map((item) =>
+        item.id === orderId && item.status === 'rejected'
+          ? { ...item, status: previousStatus }
+          : item,
+      ));
       Alert.alert('Error', 'Unable to reject order.');
     } finally {
       setSavingIds((prev) => prev.filter((id) => id !== orderId));
@@ -299,15 +308,6 @@ const CalendarPage = () => {
         o.id === orderId ? { ...o, price: priceNum, status: 'counter_offered' as any } : o
       ));
       setCounterOffer({ ...counterOffer, [orderId]: '' });
-      await sendOrderUpdateNotification(
-        order.clientId,
-        order.artistId,
-        orderId,
-        order.type as any,
-        'counter_offered' as any,
-        'New Price Offer',
-        `The artist has sent a counter offer of ${priceNum} MAD for your order.`,
-      );
       Alert.alert('Counter Offer Sent', `New price of ${priceNum} MAD has been sent to client`);
     } catch (err) {
       console.error('Counter offer failed:', err);
@@ -321,6 +321,7 @@ const CalendarPage = () => {
     const normalizedQuery = searchQuery.trim().toLowerCase();
 
     return orders.filter(order => {
+      if (order.status === 'completed') return false;
       const matchesStatus = filter === 'all' || order.status === filter;
       const matchesType = orderType === 'all' || order.type === orderType;
       const searchableText = [
@@ -347,16 +348,35 @@ const CalendarPage = () => {
     });
   }, [orders, filter, orderType, searchQuery]);
 
+  const archivedOrders = useMemo(() => {
+    const normalizedQuery = searchQuery.trim().toLowerCase();
+    return sortCompletedOrders(orders).filter((order) => {
+      const matchesType = orderType === 'all' || order.type === orderType;
+      const searchableText = [
+        order.id,
+        order.clientName,
+        order.service,
+        order.serviceTitle,
+        order.gigTitle,
+        order.ticketName,
+        order.ticketType,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return matchesType && (!normalizedQuery || searchableText.includes(normalizedQuery));
+    });
+  }, [orders, orderType, searchQuery]);
+
   const statusFilters: Array<{ id: 'all' | Order['status']; label: string }> = [
     { id: 'all', label: 'All' },
     { id: 'pending', label: 'Pending' },
     { id: 'confirmed', label: 'Confirmed' },
     { id: 'counter_offered', label: 'Counter offer' },
     { id: 'rejected', label: 'Rejected' },
+    { id: 'cancelled', label: 'Cancelled' },
   ];
 
+  const activeOrders = orders.filter((order) => order.status !== 'completed');
   const getStatusCount = (status: 'all' | Order['status']) =>
-    status === 'all' ? orders.length : orders.filter(order => order.status === status).length;
+    status === 'all' ? activeOrders.length : activeOrders.filter(order => order.status === status).length;
 
   const formatFilterLabel = (value: string) =>
     value === 'counter_offered' ? 'Counter offer' : value.charAt(0).toUpperCase() + value.slice(1);
@@ -373,8 +393,10 @@ const CalendarPage = () => {
     switch (status) {
       case 'pending':
       case 'counter_offered': return '#9e9e9e';
-      case 'confirmed': return '#34c759';
+      case 'confirmed': return '#04F188';
       case 'rejected': return '#ff3b30';
+      case 'cancelled': return '#9ca3af';
+      case 'completed': return '#2563eb';
       default: return '#666';
     }
   };
@@ -385,6 +407,8 @@ const CalendarPage = () => {
       case 'confirmed': return 'checkmark-circle';
       case 'counter_offered': return 'pricetag';
       case 'rejected': return 'close-circle';
+      case 'cancelled': return 'ban-outline';
+      case 'completed': return 'checkmark-done-circle';
       default: return 'help-circle';
     }
   };
@@ -396,6 +420,28 @@ const CalendarPage = () => {
     >
       {/* Search and filters */}
       <View style={styles.filterPanel}>
+        <View style={styles.archiveTabs} accessibilityRole="tablist">
+          {([
+            { id: 'active', label: `Active Orders (${orders.filter((order) => order.status !== 'completed').length})` },
+            { id: 'archived', label: `Archived Orders (${sortCompletedOrders(orders).length})` },
+          ] as const).map((tab) => (
+            <TouchableOpacity
+              key={tab.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: ordersView === tab.id }}
+              style={[styles.archiveTab, ordersView === tab.id && styles.archiveTabActive]}
+              onPress={() => {
+                setOrdersView(tab.id);
+                setFilter('all');
+                setOrderType('all');
+              }}
+            >
+              <Text style={[styles.archiveTabText, ordersView === tab.id && styles.archiveTabTextActive]}>
+                {tab.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
         <View style={styles.searchContainer}>
           <Ionicons name="search" size={19} color="#7b8190" />
           <TextInput
@@ -414,60 +460,72 @@ const CalendarPage = () => {
           )}
         </View>
 
-        <View style={styles.filterHeadingRow}>
-          <Text style={styles.filterHeading}>Order status</Text>
-          <View style={styles.resultActions}>
-            <Text style={styles.resultCount}>{filteredOrders.length} shown</Text>
-            {hasActiveFilters && (
-              <TouchableOpacity onPress={clearFilters} hitSlop={8}>
-                <Text style={styles.clearFiltersText}>Clear</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        </View>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-        {statusFilters.map(({ id, label }) => (
-          <TouchableOpacity
-            key={id}
-            style={[styles.filterTab, filter === id && styles.activeFilterTab]}
-            onPress={() => setFilter(id)}
-          >
-            <Text style={[styles.filterText, filter === id && styles.activeFilterText]}>
-              {label}
-            </Text>
-            <View style={[styles.countBadge, filter === id && styles.activeCountBadge]}>
-              <Text style={[styles.countBadgeText, filter === id && styles.activeCountBadgeText]}>{getStatusCount(id)}</Text>
+        {ordersView === 'active' ? (
+          <>
+            <View style={styles.filterHeadingRow}>
+              <Text style={styles.filterHeading}>Order status</Text>
+              <View style={styles.resultActions}>
+                <Text style={styles.resultCount}>{filteredOrders.length} shown</Text>
+                {hasActiveFilters && (
+                  <TouchableOpacity onPress={clearFilters} hitSlop={8}>
+                    <Text style={styles.clearFiltersText}>Clear</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
             </View>
-          </TouchableOpacity>
-        ))}
-        </ScrollView>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+              {statusFilters.map(({ id, label }) => (
+                <TouchableOpacity
+                  key={id}
+                  style={[styles.filterTab, filter === id && styles.activeFilterTab]}
+                  onPress={() => setFilter(id)}
+                >
+                  <Text style={[styles.filterText, filter === id && styles.activeFilterText]}>
+                    {label}
+                  </Text>
+                  <View style={[styles.countBadge, filter === id && styles.activeCountBadge]}>
+                    <Text style={[styles.countBadgeText, filter === id && styles.activeCountBadgeText]}>
+                      {getStatusCount(id)}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </>
+        ) : null}
 
-        <Text style={styles.filterHeading}>Order type</Text>
-        <View style={styles.typeFilterRow}>
-          {[
-            { id: 'all' as const, label: 'All types', icon: 'apps-outline' as const },
-            { id: 'service' as const, label: 'Services', icon: 'briefcase-outline' as const },
-            { id: 'ticket' as const, label: 'Tickets', icon: 'ticket-outline' as const },
-          ].map(type => (
-            <TouchableOpacity
-              key={type.id}
-              style={[styles.typeFilter, orderType === type.id && styles.typeFilterActive]}
-              onPress={() => setOrderType(type.id)}
-            >
-              <Ionicons name={type.icon} size={16} color={orderType === type.id ? '#fff' : '#697386'} />
-              <Text style={[styles.typeFilterText, orderType === type.id && styles.typeFilterTextActive]}>{type.label}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+        {ordersView === 'active' ? <Text style={styles.filterHeading}>Order type</Text> : null}
+        {ordersView === 'active' ? (
+          <View style={styles.typeFilterRow}>
+            {[
+              { id: 'all' as const, label: 'All types', icon: 'apps-outline' as const },
+              { id: 'service' as const, label: 'Services', icon: 'briefcase-outline' as const },
+              { id: 'ticket' as const, label: 'Tickets', icon: 'ticket-outline' as const },
+            ].map(type => (
+              <TouchableOpacity
+                key={type.id}
+                style={[styles.typeFilter, orderType === type.id && styles.typeFilterActive]}
+                onPress={() => setOrderType(type.id)}
+              >
+                <Ionicons name={type.icon} size={16} color={orderType === type.id ? '#fff' : '#697386'} />
+                <Text style={[styles.typeFilterText, orderType === type.id && styles.typeFilterTextActive]}>{type.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
       </View>
 
       {/* Orders List */}
       <View style={styles.ordersContainer}>
         <Text style={styles.sectionTitle}>
-          {filter === 'all' ? 'All Orders' : `${formatFilterLabel(filter)} Orders`}
+          {ordersView === 'archived'
+            ? 'Archived Orders'
+            : filter === 'all' ? 'All Orders' : `${formatFilterLabel(filter)} Orders`}
         </Text>
         <Text style={styles.sectionSubtitle}>
-          Review bookings, respond quickly, or submit a reclamation for any issue.
+          {ordersView === 'archived'
+            ? 'Completed orders remain available here for reference.'
+            : 'Review bookings, respond quickly, or submit a reclamation for any issue.'}
         </Text>
 
         {/* Loading State */}
@@ -476,9 +534,10 @@ const CalendarPage = () => {
             <Text style={styles.loadingText}>Loading orders...</Text>
           </View>
         )}
+        {!loading && ordersError ? <Text style={styles.ordersError}>{ordersError}</Text> : null}
 
         {/* Orders */}
-{!loading && filteredOrders.map(order => (
+{!loading && !ordersError && (ordersView === 'active' ? filteredOrders : archivedOrders).map(order => (
   <TouchableOpacity
     key={order.id}
     style={styles.orderCard}
@@ -493,6 +552,16 @@ const CalendarPage = () => {
       <View style={styles.clientInfo}>
         <Text style={styles.clientName}>{order.clientName}</Text>
         <Text style={styles.orderTime}>{order.timestamp}</Text>
+        {ordersView === 'archived' ? (
+          <>
+            <Text style={styles.archiveMeta}>Order ID: {order.id}</Text>
+            <Text style={styles.archiveMeta}>
+              {order.completedAt
+                ? `Completed: ${formatOrderDate(order.completedAt)}`
+                : `Completion date unavailable; ordered ${formatOrderDate(order.createdAt)}`}
+            </Text>
+          </>
+        ) : null}
       </View>
       <View style={styles.headerRight}>
         <View style={[styles.statusBadge, { backgroundColor: getStatusColor(order.status) }]}> 
@@ -511,7 +580,7 @@ const CalendarPage = () => {
         <Ionicons 
           name={order.type === 'service' ? 'musical-notes' : 'ticket'} 
           size={20} 
-          color="#6a0dad" 
+          color="#4C4EC7"
         />
         <Text style={styles.orderTypeText}>
           {order.type === 'service'
@@ -529,15 +598,17 @@ const CalendarPage = () => {
     {/* Price Information */}
     <View style={styles.priceContainer}>
       <View style={styles.priceRow}>
-        <Text style={styles.priceLabel}>Budget:</Text>
-        <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#34c759' }}>
-          ${order.clientPrice ?? order.budget ?? order.totalPrice ?? 0}
+        <Text style={styles.priceLabel}>{ordersView === 'archived' ? 'Final total:' : 'Budget:'}</Text>
+        <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#04F188' }}>
+          {ordersView === 'archived'
+            ? `${getOrderFinalPrice(order)} ${order.currency || 'MAD'}`
+            : `${order.clientPrice ?? order.budget ?? order.totalPrice ?? 0} ${order.currency || 'MAD'}`}
         </Text>
       </View>
       {order.counterOfferPrice != null && (
         <View style={styles.priceRow}>
           <Text style={styles.priceLabel}>Your Offer:</Text>
-          <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#6a0dad' }}>
+          <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#4C4EC7' }}>
             ${order.counterOfferPrice}
           </Text>
         </View>
@@ -594,10 +665,14 @@ const CalendarPage = () => {
     )}
   </TouchableOpacity>
 ))}
-        {!loading && filteredOrders.length === 0 && (
+        {!loading && !ordersError && (ordersView === 'active' ? filteredOrders : archivedOrders).length === 0 && (
           <View style={styles.emptyState}>
             <Ionicons name="mail-open-outline" size={48} color="#ccc" />
-            <Text style={styles.emptyStateText}>No {filter === 'all' ? '' : filter} orders found</Text>
+            <Text style={styles.emptyStateText}>
+              {ordersView === 'archived'
+                ? 'No completed orders yet'
+                : `No ${filter === 'all' ? '' : filter} orders found`}
+            </Text>
           </View>
         )}
       </View>
@@ -608,11 +683,11 @@ const CalendarPage = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
     padding: 16,
   },
   filterPanel: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 18,
     padding: 14,
     marginBottom: 20,
@@ -624,11 +699,46 @@ const styles = StyleSheet.create({
     shadowRadius: 12,
     elevation: 3,
   },
+  archiveTabs: {
+    flexDirection: 'row',
+    marginBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e5e7eb',
+  },
+  archiveTab: {
+    flex: 1,
+    alignItems: 'center',
+    paddingVertical: 11,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  archiveTabActive: {
+    borderBottomColor: '#4C4EC7',
+  },
+  archiveTabText: {
+    color: '#697386',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  archiveTabTextActive: {
+    color: '#4C4EC7',
+    fontWeight: '700',
+  },
+  archiveMeta: {
+    color: '#697386',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  ordersError: {
+    color: '#b91c1c',
+    fontSize: 14,
+    paddingVertical: 16,
+  },
   searchContainer: {
     height: 48,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f5f6fa',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     paddingHorizontal: 14,
     borderWidth: 1,
@@ -648,18 +758,11 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: 9,
   },
-  filterHeading: {
-      filterHeadingRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        marginBottom: 9,
-      },
-      resultActions: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 12,
-      },
+  filterHeading: {},
+  resultActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   resultCount: {
     color: '#8b92a3',
@@ -667,7 +770,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   clearFiltersText: {
-    color: '#6a0dad',
+    color: '#4C4EC7',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -681,13 +784,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 10,
     marginRight: 8,
-    backgroundColor: '#f5f6fa',
+    backgroundColor: '#FFFFF0',
     borderWidth: 1,
     borderColor: '#f0f1f5',
   },
   activeFilterTab: {
-    backgroundColor: '#6a0dad',
-    borderColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
+    borderColor: '#4C4EC7',
   },
   filterText: {
     color: '#666',
@@ -729,7 +832,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 8,
     borderRadius: 10,
-    backgroundColor: '#f5f6fa',
+    backgroundColor: '#FFFFF0',
     borderWidth: 1,
     borderColor: '#f0f1f5',
   },
@@ -752,7 +855,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 4,
   },
   sectionSubtitle: {
@@ -825,7 +928,7 @@ const styles = StyleSheet.create({
   orderTypeText: {
     fontSize: 16,
     fontWeight: '500',
-    color: '#333',
+    color: '#042C57',
     marginLeft: 8,
   },
   orderDate: {
@@ -838,7 +941,7 @@ const styles = StyleSheet.create({
     color: '#666',
   },
   priceContainer: {
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
     padding: 12,
     marginBottom: 12,
@@ -856,12 +959,12 @@ const styles = StyleSheet.create({
   servicePrice: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#6a0dad',
+    color: '#4C4EC7',
   },
   customerPrice: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#007aff',
+    color: '#4C4EC7',
   },
   clientPrice: {
     fontSize: 16,
@@ -881,7 +984,7 @@ const styles = StyleSheet.create({
   },
   messageText: {
     fontSize: 14,
-    color: '#333',
+    color: '#042C57',
     fontStyle: 'italic',
   },
   actionContainer: {
@@ -890,7 +993,7 @@ const styles = StyleSheet.create({
   },
   acceptButton: {
     flex: 1,
-    backgroundColor: '#34c759',
+    backgroundColor: '#04F188',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -925,7 +1028,7 @@ const styles = StyleSheet.create({
   counterOfferLabel: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 8,
   },
   counterOfferRow: {
@@ -942,7 +1045,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   counterOfferButton: {
-    backgroundColor: '#007aff',
+    backgroundColor: '#4C4EC7',
     paddingHorizontal: 20,
     paddingVertical: 12,
     borderRadius: 8,

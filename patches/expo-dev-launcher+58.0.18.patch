@@ -1,0 +1,20 @@
+diff --git a/node_modules/expo-dev-launcher/android/build.gradle b/node_modules/expo-dev-launcher/android/build.gradle
+index 406e142..96db4dd 100644
+--- a/node_modules/expo-dev-launcher/android/build.gradle
++++ b/node_modules/expo-dev-launcher/android/build.gradle
+@@ -67,6 +67,15 @@ android {
+   }
+ }
+ 
++def releaseKotlinSourceDir = configureInRelease ? 'src/debug/java' : 'src/disableInRelease/java'
++tasks.configureEach {
++  if (name == 'compileReleaseKotlin') {
++    source(fileTree(releaseKotlinSourceDir) {
++      include '**/*.kt'
++    })
++  }
++}
++
+ repositories {
+   // ref: https://www.baeldung.com/maven-local-repository
+   mavenLocal()

@@ -189,13 +189,13 @@ function generateHTMLInvoice(
       const lineTotal = qty * price;
       return `
       <tr>
-        <td style="padding: 12px; border-bottom: 1px solid #e5e7eb; color: #0f172a;">
+        <td style="padding: 12px; border-bottom: 1px solid #e5e7eb; color: #042C57;">
           <div style="font-weight: 600;">${safeText(item.title || 'Item')}</div>
           <div style="font-size: 11px; color: #64748b;">Line ${idx + 1}</div>
         </td>
-        <td style="padding: 12px; border-bottom: 1px solid #e5e7eb; text-align: center; color: #0f172a;">${qty}</td>
-        <td style="padding: 12px; border-bottom: 1px solid #e5e7eb; color: #0f172a;">${formatMoney(price)}</td>
-        <td style="padding: 12px; border-bottom: 1px solid #e5e7eb; text-align: right; font-weight: 700; color: #0f172a;">${formatMoney(lineTotal)}</td>
+        <td style="padding: 12px; border-bottom: 1px solid #e5e7eb; text-align: center; color: #042C57;">${qty}</td>
+        <td style="padding: 12px; border-bottom: 1px solid #e5e7eb; color: #042C57;">${formatMoney(price)}</td>
+        <td style="padding: 12px; border-bottom: 1px solid #e5e7eb; text-align: right; font-weight: 700; color: #042C57;">${formatMoney(lineTotal)}</td>
       </tr>
     `;
     })
@@ -204,7 +204,7 @@ function generateHTMLInvoice(
   const serviceDetails = order.customization
     ? `
       <div class="panel" style="margin-top: 18px;">
-        <h3 style="margin: 0 0 10px 0; color: #0f172a; font-size: 15px;">Service Details</h3>
+        <h3 style="margin: 0 0 10px 0; color: #042C57; font-size: 15px;">Service Details</h3>
         <div class="kv-grid">
           ${order.customization.eventDate ? `<div><span class="k">Event Date</span><span class="v">${safeText(order.customization.eventDate)}</span></div>` : ''}
           ${order.customization.eventTime ? `<div><span class="k">Event Time</span><span class="v">${safeText(order.customization.eventTime)}</span></div>` : ''}
@@ -219,7 +219,7 @@ function generateHTMLInvoice(
 
   const logoBlock = images.logo
     ? `<img src="${images.logo}" alt="Brand Logo" style="width: 52px; height: 52px; object-fit: cover; border-radius: 12px; border: 1px solid #cbd5e1;" />`
-    : `<div style="width: 52px; height: 52px; border-radius: 12px; background: #0f172a; color: #ffffff; font-weight: 800; font-size: 18px; display: flex; align-items: center; justify-content: center;">IE</div>`;
+    : `<div style="width: 52px; height: 52px; border-radius: 12px; background: #042C57; color: #ffffff; font-weight: 800; font-size: 18px; display: flex; align-items: center; justify-content: center;">IE</div>`;
   const coverHtml = images.cover ? `<div style="margin-bottom: 20px;">${buildImageTag(images.cover, 'Order Cover')}</div>` : '';
   const avatarHtml = images.avatar
     ? `<img src="${images.avatar}" alt="Artist Avatar" style="width: 42px; height: 42px; border-radius: 50%; object-fit: cover; border: 1px solid #e2e8f0; margin-top: 8px;" />`
@@ -235,8 +235,8 @@ function generateHTMLInvoice(
             font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
             margin: 0;
             padding: 28px;
-            color: #111827;
-            background: #f8fafc;
+            color: #042C57;
+            background: #FFFFF0;
           }
           .container {
             max-width: 820px;
@@ -251,7 +251,7 @@ function generateHTMLInvoice(
             justify-content: space-between;
             align-items: center;
             padding: 18px 22px;
-            background: linear-gradient(90deg, #0f172a 0%, #1e293b 100%);
+            background: linear-gradient(90deg, #042C57 0%, #042C57 100%);
             color: #ffffff;
           }
           .brand {
@@ -272,7 +272,7 @@ function generateHTMLInvoice(
           .invoice-pill {
             text-align: right;
             background: #ffffff;
-            color: #0f172a;
+            color: #042C57;
             padding: 10px 12px;
             border-radius: 10px;
             min-width: 205px;
@@ -321,7 +321,7 @@ function generateHTMLInvoice(
           .address-block h4 {
             margin: 0 0 8px 0;
             font-size: 14px;
-            color: #0f172a;
+            color: #042C57;
           }
           .address-block p {
             margin: 3px 0;
@@ -342,7 +342,7 @@ function generateHTMLInvoice(
           .kv-grid .v {
             display: block;
             font-size: 12px;
-            color: #0f172a;
+            color: #042C57;
             font-weight: 600;
           }
           table {
@@ -356,7 +356,7 @@ function generateHTMLInvoice(
           th {
             text-align: left;
             padding: 12px;
-            background: #f1f5f9;
+            background: #FFFFF0;
             font-size: 12px;
             text-transform: uppercase;
             letter-spacing: 0.5px;
@@ -374,7 +374,7 @@ function generateHTMLInvoice(
           }
           .total-box {
             width: 300px;
-            background: #f8fafc;
+            background: #FFFFF0;
             padding: 14px;
             border-radius: 10px;
             border: 1px solid #e2e8f0;
@@ -389,7 +389,7 @@ function generateHTMLInvoice(
           .grand-total {
             font-size: 18px;
             font-weight: 800;
-            color: #0f172a;
+            color: #042C57;
             border-top: 2px solid #cbd5e1;
             padding-top: 12px;
             margin-top: 8px;

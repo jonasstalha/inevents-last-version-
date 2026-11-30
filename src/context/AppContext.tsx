@@ -165,6 +165,7 @@ const MOCK_GIGS: Gig[] = [
 const MOCK_ORDERS: Order[] = [
   {
     id: "1",
+    type: "service",
     clientId: "2",
     gigId: "1",
     artistId: "1",
@@ -177,6 +178,7 @@ const MOCK_ORDERS: Order[] = [
   },
   {
     id: "2",
+    type: "service",
     clientId: "2",
     gigId: "2",
     artistId: "2",

@@ -2,7 +2,7 @@ import { getApp, getApps, initializeApp } from 'firebase/app';
 import {
   collection,
   doc,
-  getFirestore,
+  initializeFirestore,
   onSnapshot,
   orderBy,
   query,
@@ -22,12 +22,12 @@ import { Platform } from 'react-native';
 
 // Firebase config for inexvents-2fe56 project
 const firebaseConfig = {
-  apiKey: 'AIzaSyA4d4sIGVIDfhMOuG75qDK_rUZiPsugcYE',
+  apiKey: 'AIzaSyAQpK49OsA8RKDO6CofYiIDvpvJX5MnvQM',
   authDomain: 'inevents-2fe56.firebaseapp.com',
   projectId: 'inevents-2fe56',
   storageBucket: 'inevents-2fe56.firebasestorage.app',
   messagingSenderId: '780609459655',
-  appId: '1:780609459655:android:c4535e1323f166ef7f75e2',
+  appId: '1:780609459655:web:27290bed9a50e9fb7f75e2',
 };
 
 const hasExistingApp = getApps().length > 0;
@@ -42,7 +42,9 @@ const auth: Auth = Platform.OS === 'web'
     });
 
 // Initialize Firestore & Storage
-const db = getFirestore(app);
+const db = initializeFirestore(app, {
+  experimentalAutoDetectLongPolling: true,
+});
 const storage = getStorage(app);
 
 export { app, auth, db, storage };

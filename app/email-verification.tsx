@@ -15,7 +15,8 @@ export default function EmailVerificationScreen() {
   useEffect(() => {
     if (loading) return;
     if (!user) router.replace('/auth');
-    if (user?.isEmailVerified) router.replace('/');
+    else if (user.role === 'admin') router.replace('/(admin)');
+    else if (user.isEmailVerified) router.replace('/');
   }, [loading, user, router]);
 
   useEffect(() => {
@@ -31,7 +32,7 @@ export default function EmailVerificationScreen() {
     if (refreshedUser?.isEmailVerified) {
       if (refreshedUser.role === 'admin') router.replace('/(admin)');
       else if (refreshedUser.role === 'artist') router.replace('/(artist)');
-      else router.replace('/(client)');
+      else router.replace('/(client)/(tabs)/home');
     } else {
       Alert.alert('Not verified yet', 'Please open the link in your email, then try again.');
     }
@@ -61,8 +62,8 @@ export default function EmailVerificationScreen() {
     router.replace('/auth');
   };
 
-  if (loading || !user || user.isEmailVerified) {
-    return <View style={styles.center}><ActivityIndicator size="large" color="#6366F1" /></View>;
+  if (loading || !user || user.role === 'admin' || user.isEmailVerified) {
+    return <View style={styles.center}><ActivityIndicator size="large" color="#4C4EC7" /></View>;
   }
 
   return (
@@ -97,13 +98,13 @@ export default function EmailVerificationScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F8FB', justifyContent: 'center', padding: 24 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  content: { backgroundColor: '#fff', padding: 24, borderRadius: 16 },
-  title: { fontSize: 28, fontWeight: '700', color: '#0F172A', marginBottom: 16 },
+  content: { backgroundColor: '#FFFFF0', padding: 24, borderRadius: 16 },
+  title: { fontSize: 28, fontWeight: '700', color: '#042C57', marginBottom: 16 },
   body: { fontSize: 16, lineHeight: 24, color: '#64748B', marginBottom: 8 },
-  email: { fontSize: 16, fontWeight: '600', color: '#0F172A', marginBottom: 16 },
-  primaryButton: { minHeight: 52, backgroundColor: '#6366F1', borderRadius: 10, justifyContent: 'center', alignItems: 'center', marginTop: 24 },
+  email: { fontSize: 16, fontWeight: '600', color: '#042C57', marginBottom: 16 },
+  primaryButton: { minHeight: 52, backgroundColor: '#4C4EC7', borderRadius: 10, justifyContent: 'center', alignItems: 'center', marginTop: 24 },
   primaryText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   secondaryButton: { minHeight: 52, justifyContent: 'center', alignItems: 'center' },
-  secondaryText: { color: '#6366F1', fontSize: 16, fontWeight: '600' },
+  secondaryText: { color: '#4C4EC7', fontSize: 16, fontWeight: '600' },
   link: { color: '#64748B', textAlign: 'center', paddingVertical: 10 },
 });

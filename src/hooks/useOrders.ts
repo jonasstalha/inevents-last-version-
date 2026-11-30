@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { db } from '../firebase/firebaseConfig';
-import { onSnapshot, query, where, orderBy, collection } from 'firebase/firestore';
+import { onSnapshot, query, where, collection } from 'firebase/firestore';
 import { Order } from '../models/types';
 import { useAuth } from '../context/AuthContext';
+import { normalizeTimestamp, sortByCreatedAtDescending } from '../utils/timestamps';
+import { normalizeOrderStatus } from '../firebase/orderService';
 
 export function useOrders() {
   const { user, loading: authLoading } = useAuth();
+  const userId = user?.uid;
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -16,18 +19,21 @@ export function useOrders() {
       return;
     }
 
-    if (!user) {
+    if (!userId) {
       setOrders([]);
       setError(null);
       setLoading(false);
       return;
     }
 
+    setOrders([]);
+    setError(null);
+    setLoading(true);
+
     const ordersRef = collection(db, 'orders');
     const ordersQuery = query(
       ordersRef,
-      where('clientId', '==', user.uid),
-      orderBy('createdAt', 'desc'),
+      where('clientId', '==', userId),
     );
 
     const unsubscribe = onSnapshot(
@@ -38,11 +44,13 @@ export function useOrders() {
           return {
             id: doc.id,
             ...data,
+            status: normalizeOrderStatus(data.status ?? data.orderStatus),
             createdAt: normalizeTimestamp(data.createdAt),
-            updatedAt: normalizeTimestamp(data.updatedAt),
+            updatedAt: data.updatedAt ? normalizeTimestamp(data.updatedAt) : new Date().toISOString(),
+            completedAt: data.completedAt ? normalizeTimestamp(data.completedAt) : undefined,
           } as Order;
         });
-        setOrders(nextOrders);
+        setOrders(sortByCreatedAtDescending(nextOrders));
         setLoading(false);
       },
       (err) => {
@@ -53,15 +61,7 @@ export function useOrders() {
     );
 
     return () => unsubscribe();
-  }, [user, authLoading]);
+  }, [userId, authLoading]);
 
   return { orders, loading, error };
-}
-
-function normalizeTimestamp(value: any): string {
-  if (!value) return new Date().toISOString();
-  if (typeof value === 'string') return value;
-  if (value.toDate) return value.toDate().toISOString();
-  if (value.seconds) return new Date(value.seconds * 1000).toISOString();
-  return new Date().toISOString();
 }

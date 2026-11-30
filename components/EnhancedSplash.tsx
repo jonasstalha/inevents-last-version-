@@ -2,7 +2,7 @@ import Constants from 'expo-constants';
 import { ActivityIndicator, Image, StyleSheet, Text, View } from 'react-native';
 
 export default function EnhancedSplash() {
-  const version = Constants.expoConfig?.version || Constants.manifest?.version || '0.0.1';
+  const version = Constants.expoConfig?.version || Constants.manifest2?.extra?.expoClient?.version || '0.0.1';
   
   return (
     <View style={styles.container}>
@@ -20,7 +20,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
   },
   logo: {
     width: 120,

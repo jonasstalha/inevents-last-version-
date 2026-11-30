@@ -204,7 +204,7 @@ export const getCurrentUserProfile = async () => {
     return {
       id: currentUser.uid,
       email: currentUser.email,
-      name: userData?.storeName || currentUser.displayName,
+      name: currentUser.displayName || '',
       profileImage: currentUser.photoURL,
       bio: '',
       location: '',

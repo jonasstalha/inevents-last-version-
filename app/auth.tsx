@@ -1,4 +1,5 @@
 import { privacyPolicySections, termsOfServiceSections } from "@/src/constants/legal";
+import { createLegalConsentRecord } from "@/src/firebase/legalConsent";
 import { useAuth } from "@/src/context/AuthContext";
 import { auth, db } from "@/src/firebase/firebaseConfig";
 import { getAuthErrorMessage, getPasswordResetErrorMessage } from "@/src/utils/authErrors";
@@ -134,7 +135,7 @@ const ModernButton = ({
       activeOpacity={0.85}
     >
       {loading ? (
-        <ActivityIndicator color={variant === "outline" ? "#6366F1" : "#fff"} />
+        <ActivityIndicator color={variant === "outline" ? "#4C4EC7" : "#fff"} />
       ) : (
         <Text style={textStyles}>{title}</Text>
       )}
@@ -168,7 +169,7 @@ const RoleCard = ({
         <FontAwesome5
           name={icon}
           size={26}
-          color={active ? "#6366F1" : "#6B7280"}
+          color={active ? "#4C4EC7" : "#6B7280"}
         />
       </View>
       <View style={styles.roleContent}>
@@ -193,6 +194,12 @@ export default function AuthScreen() {
   const router = useRouter();
 
   const navigateAfterAuth = async (fallbackRoute: string) => {
+    const allowedRouteGroup = fallbackRoute.startsWith("/(artist)")
+      ? "/(artist)"
+      : fallbackRoute.startsWith("/(client)")
+        ? "/(client)"
+        : null;
+
     try {
       const storedRedirect = await AsyncStorage.getItem(
         AUTH_PENDING_REDIRECT_KEY,
@@ -204,11 +211,17 @@ export default function AuthScreen() {
           params?: Record<string, string>;
         };
 
-        if (parsedRedirect?.pathname) {
+        const pathname = parsedRedirect?.pathname;
+        if (
+          pathname &&
+          allowedRouteGroup &&
+          (pathname === allowedRouteGroup ||
+            pathname.startsWith(`${allowedRouteGroup}/`))
+        ) {
           if (parsedRedirect.params && Object.keys(parsedRedirect.params).length > 0) {
-            router.replace(parsedRedirect.pathname as any, parsedRedirect.params as any);
+            router.replace(pathname as any, parsedRedirect.params as any);
           } else {
-            router.replace(parsedRedirect.pathname as any);
+            router.replace(pathname as any);
           }
           return;
         }
@@ -264,6 +277,7 @@ export default function AuthScreen() {
 
   // Legal consent states
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [privacyPolicyAccepted, setPrivacyPolicyAccepted] = useState(false);
   const [legalModalType, setLegalModalType] = useState<
     "privacy" | "terms" | null
   >(null);
@@ -449,10 +463,18 @@ export default function AuthScreen() {
           // User exists - this is a login
           console.log("✅ Existing user logged in with Google");
           const userData = userDocSnap.data();
-          if (userData?.role === "artist") {
+          const role = typeof userData?.role === "string"
+            ? userData.role.trim().toLowerCase()
+            : null;
+          if (role === "artist") {
             await navigateAfterAuth("/(artist)");
+          } else if (role === "client") {
+            await navigateAfterAuth("/(client)/(tabs)/home");
           } else {
-            await navigateAfterAuth("/(client)");
+            Alert.alert(
+              "Account Role Unavailable",
+              "We couldn't verify this account's role. Please contact support.",
+            );
           }
           setGoogleLoading(false);
           return;
@@ -499,6 +521,10 @@ export default function AuthScreen() {
   ) => {
     try {
       const userDocRef = doc(db, "users", uid);
+      const legalConsent = createLegalConsentRecord({
+        termsOfServiceAccepted: termsAccepted,
+        privacyPolicyAccepted,
+      });
 
       const userData = {
         uid,
@@ -509,6 +535,7 @@ export default function AuthScreen() {
         role,
         createdAt: new Date().toISOString(),
         authProvider: "google",
+        legalConsent,
         ...(role === "artist" && artistDetails
           ? {
               storeName: artistDetails.storeName,
@@ -529,6 +556,14 @@ export default function AuthScreen() {
   // Handle Google Role Selection
   const handleGoogleRoleSelection = async () => {
     try {
+      if (!termsAccepted || !privacyPolicyAccepted) {
+        Alert.alert(
+          "Terms & Privacy Policy required",
+          "You must accept both the Terms of Service and Privacy Policy to create an account.",
+        );
+        return;
+      }
+
       setShowRoleSelection(false);
 
       // If artist role is selected, show artist form
@@ -555,7 +590,7 @@ export default function AuthScreen() {
       );
 
       // Navigate based on role
-      await navigateAfterAuth("/(client)");
+      await navigateAfterAuth("/(client)/(tabs)/home");
     } catch (error: any) {
       setLoading(false);
       console.error("Google registration error:", error);
@@ -569,6 +604,14 @@ export default function AuthScreen() {
   // Handle Google Artist Registration
   const handleGoogleArtistRegistration = async () => {
     try {
+      if (!termsAccepted || !privacyPolicyAccepted) {
+        Alert.alert(
+          "Terms & Privacy Policy required",
+          "You must accept both the Terms of Service and Privacy Policy to create an account.",
+        );
+        return;
+      }
+
       // Validate artist form
       if (!storeName.trim()) {
         Alert.alert(
@@ -660,8 +703,13 @@ export default function AuthScreen() {
           router.replace("/(admin)");
         } else if (userData?.role === "artist") {
           await navigateAfterAuth("/(artist)");
+        } else if (userData?.role === "client") {
+          await navigateAfterAuth("/(client)/(tabs)/home");
         } else {
-          await navigateAfterAuth("/(client)");
+          Alert.alert(
+            "Account Role Unavailable",
+            "We couldn't verify this account's role. Please contact support.",
+          );
         }
       } else {
         // Perform registration
@@ -670,11 +718,11 @@ export default function AuthScreen() {
           return;
         }
 
-        if (!termsAccepted) {
-          setLegalModalType("terms");
+        if (!termsAccepted || !privacyPolicyAccepted) {
+          setLegalModalType(!termsAccepted ? "terms" : "privacy");
           Alert.alert(
             "Terms & Privacy Policy required",
-            "You must accept the Terms of Service and Privacy Policy to create an account.",
+            "You must accept both the Terms of Service and Privacy Policy to create an account.",
           );
           return;
         }
@@ -708,6 +756,10 @@ export default function AuthScreen() {
           phoneNumber.trim(),
           false,
           userRole,
+          {
+            termsOfServiceAccepted: termsAccepted,
+            privacyPolicyAccepted,
+          },
           artistDetails,
         );
         setLoading(false);
@@ -727,13 +779,15 @@ export default function AuthScreen() {
     if (router.canGoBack()) {
       router.back();
     } else {
-      router.replace("/(client)");
+      router.replace("/(client)/(tabs)/home");
     }
   };
 
   // Toggle Auth Mode
   const toggleAuthMode = () => {
     setIsLogin(!isLogin);
+    setTermsAccepted(false);
+    setPrivacyPolicyAccepted(false);
     // Clear form errors and temporary phone state when switching modes
     setEmailError("");
     setPasswordError("");
@@ -745,7 +799,7 @@ export default function AuthScreen() {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
 
       {/* Decorative circle — top right accent */}
       <View style={styles.decorCircle} />
@@ -757,7 +811,7 @@ export default function AuthScreen() {
           onPress={handleBack}
           activeOpacity={0.7}
         >
-          <Ionicons name="arrow-back" size={22} color="#1F2937" />
+          <Ionicons name="arrow-back" size={22} color="#042C57" />
         </TouchableOpacity>
         <TouchableOpacity onPress={toggleAuthMode} activeOpacity={0.7}>
           <Text style={styles.navToggleText}>
@@ -769,7 +823,6 @@ export default function AuthScreen() {
       <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
         <KeyboardAwareScrollView
           enableOnAndroid={true}
-          keyboardOpeningTime={Number.MAX_SAFE_INTEGER}
           extraScrollHeight={Platform.OS === "ios" ? 64 : 100}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
@@ -968,7 +1021,7 @@ export default function AuthScreen() {
                           <FontAwesome5
                             name={cat.icon}
                             size={13}
-                            color={isSelected ? "#ffffff" : "#6366F1"}
+                            color={isSelected ? "#ffffff" : "#4C4EC7"}
                             style={styles.categoryChipIcon}
                           />
                           <Text
@@ -1022,13 +1075,68 @@ export default function AuthScreen() {
                     >
                       <Text style={styles.cityOptionText}>{cityName}</Text>
                       {city === cityName && (
-                        <FontAwesome5 name="check" size={16} color="#6366F1" />
+                        <FontAwesome5 name="check" size={16} color="#4C4EC7" />
                       )}
                     </TouchableOpacity>
                   ))}
                 </ScrollView>
               </View>
             </Modal>
+
+            {!isLogin && (
+              <>
+                <View style={styles.termsCheckRow}>
+                  <TouchableOpacity
+                    style={styles.termsCheckBox}
+                    activeOpacity={0.7}
+                    onPress={() => setTermsAccepted((accepted) => !accepted)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: termsAccepted }}
+                    accessibilityLabel="Accept Terms of Service"
+                  >
+                    <Ionicons
+                      name={termsAccepted ? "checkbox" : "square-outline"}
+                      size={22}
+                      color={termsAccepted ? "#4C4EC7" : "#9CA3AF"}
+                    />
+                  </TouchableOpacity>
+                  <Text style={styles.termsCheckText}>
+                    I have read and agree to the{" "}
+                    <Text
+                      style={styles.legalInlineLink}
+                      onPress={() => setLegalModalType("terms")}
+                    >
+                      Terms of Service
+                    </Text>
+                  </Text>
+                </View>
+                <View style={styles.termsCheckRow}>
+                  <TouchableOpacity
+                    style={styles.termsCheckBox}
+                    activeOpacity={0.7}
+                    onPress={() => setPrivacyPolicyAccepted((accepted) => !accepted)}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: privacyPolicyAccepted }}
+                    accessibilityLabel="Accept Privacy Policy"
+                  >
+                    <Ionicons
+                      name={privacyPolicyAccepted ? "checkbox" : "square-outline"}
+                      size={22}
+                      color={privacyPolicyAccepted ? "#4C4EC7" : "#9CA3AF"}
+                    />
+                  </TouchableOpacity>
+                  <Text style={styles.termsCheckText}>
+                    I have read and agree to the{" "}
+                    <Text
+                      style={styles.legalInlineLink}
+                      onPress={() => setLegalModalType("privacy")}
+                    >
+                      Privacy Policy
+                    </Text>
+                  </Text>
+                </View>
+              </>
+            )}
 
             {/* Padding spacer before submit button */}
             <View style={styles.submitButtonSpacer} />
@@ -1094,36 +1202,6 @@ export default function AuthScreen() {
               </TouchableOpacity>
             </View>
 
-            {/* Legal — one checkbox with embedded links */}
-            <View style={styles.termsCheckRow}>
-              <TouchableOpacity
-                style={styles.termsCheckBox}
-                activeOpacity={0.7}
-                onPress={() => setTermsAccepted(!termsAccepted)}
-              >
-                <Ionicons
-                  name={termsAccepted ? "checkbox" : "square-outline"}
-                  size={22}
-                  color={termsAccepted ? "#6366F1" : "#9CA3AF"}
-                />
-              </TouchableOpacity>
-              <Text style={styles.termsCheckText}>
-                I have read and agree to{" "}
-                <Text
-                  style={styles.legalInlineLink}
-                  onPress={() => setLegalModalType("terms")}
-                >
-                  Terms of Service
-                </Text>{" "}
-                and{" "}
-                <Text
-                  style={styles.legalInlineLink}
-                  onPress={() => setLegalModalType("privacy")}
-                >
-                  Privacy Policy
-                </Text>
-              </Text>
-            </View>
             </View>
             </KeyboardAwareScrollView>
       </TouchableWithoutFeedback>
@@ -1147,7 +1225,7 @@ export default function AuthScreen() {
                 onPress={() => setLegalModalType(null)}
                 hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               >
-                <Ionicons name="close" size={26} color="#1F2937" />
+                <Ionicons name="close" size={26} color="#042C57" />
               </TouchableOpacity>
             </View>
 
@@ -1175,7 +1253,8 @@ export default function AuthScreen() {
               <TouchableOpacity
                 style={[styles.legalRefuseButton]}
                 onPress={() => {
-                  setTermsAccepted(false);
+                  if (legalModalType === "terms") setTermsAccepted(false);
+                  if (legalModalType === "privacy") setPrivacyPolicyAccepted(false);
                   setLegalModalType(null);
                 }}
                 activeOpacity={0.8}
@@ -1185,7 +1264,8 @@ export default function AuthScreen() {
               <TouchableOpacity
                 style={styles.legalAcceptButton}
                 onPress={() => {
-                  setTermsAccepted(true);
+                  if (legalModalType === "terms") setTermsAccepted(true);
+                  if (legalModalType === "privacy") setPrivacyPolicyAccepted(true);
                   setLegalModalType(null);
                 }}
                 activeOpacity={0.8}
@@ -1204,7 +1284,7 @@ const styles = StyleSheet.create({
   // ── Shell ──────────────────────────────────────────
   container: {
     flex: 1,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#FFFFF0",
   },
 
   // Decorative circle in top-right (like the yellow quarter-circle in the image)
@@ -1215,7 +1295,7 @@ const styles = StyleSheet.create({
     width: width * 0.55,
     height: width * 0.55,
     borderRadius: width * 0.275,
-    backgroundColor: "#EEF2FF", // soft indigo tint — matches brand palette
+    backgroundColor: "#FFFFF0", // soft indigo tint — matches brand palette
     zIndex: 0,
   },
 
@@ -1237,7 +1317,7 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 21,
-    backgroundColor: "#F3F4F6",
+    backgroundColor: "#FFFFF0",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -1245,7 +1325,7 @@ const styles = StyleSheet.create({
   navToggleText: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#6366F1",
+    color: "#4C4EC7",
     letterSpacing: 0.2,
   },
 
@@ -1266,11 +1346,11 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#FFFFF0",
     justifyContent: "center",
     alignItems: "center",
     marginBottom: 28,
-    shadowColor: "#6366F1",
+    shadowColor: "#4C4EC7",
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.15,
     shadowRadius: 12,
@@ -1288,7 +1368,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 40,
     fontWeight: "900",
-    color: "#0F172A",
+    color: "#042C57",
     marginBottom: 14,
     letterSpacing: -1.2,
     lineHeight: 44,
@@ -1313,7 +1393,7 @@ const styles = StyleSheet.create({
 
   inputLabel: {
     fontSize: 14,
-    color: "#1F2937",
+    color: "#042C57",
     marginBottom: 8,
     fontWeight: "700",
     letterSpacing: 0.3,
@@ -1325,11 +1405,11 @@ const styles = StyleSheet.create({
   },
 
   input: {
-    backgroundColor: "#F9FAFB",
+    backgroundColor: "#FFFFF0",
     borderRadius: 16,
     paddingHorizontal: 20,
     paddingVertical: 18,
-    color: "#1F2937",
+    color: "#042C57",
     fontSize: 16,
     borderWidth: 1.5,
     borderColor: "#E5E7EB",
@@ -1349,9 +1429,9 @@ const styles = StyleSheet.create({
   },
 
   inputFocused: {
-    borderColor: "#6366F1",
-    backgroundColor: "#FFFFFF",
-    shadowColor: "#6366F1",
+    borderColor: "#4C4EC7",
+    backgroundColor: "#FFFFF0",
+    shadowColor: "#4C4EC7",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.08,
     shadowRadius: 8,
@@ -1394,7 +1474,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     minHeight: 56,
-    shadowColor: "#1F2937",
+    shadowColor: "#042C57",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
     shadowRadius: 12,
@@ -1402,19 +1482,19 @@ const styles = StyleSheet.create({
   },
 
   buttonPrimary: {
-    backgroundColor: "#1F2937",
-    shadowColor: "#1F2937",
+    backgroundColor: "#042C57",
+    shadowColor: "#042C57",
     shadowOpacity: 0.15,
   },
 
   buttonSecondary: {
-    backgroundColor: "#E0E7FF",
+    backgroundColor: "#FFFFF0",
   },
 
   buttonOutline: {
     backgroundColor: "transparent",
     borderWidth: 2.5,
-    borderColor: "#6366F1",
+    borderColor: "#4C4EC7",
   },
 
   buttonText: {
@@ -1425,7 +1505,7 @@ const styles = StyleSheet.create({
   },
 
   buttonTextOutline: {
-    color: "#6366F1",
+    color: "#4C4EC7",
   },
 
   submitButton: {
@@ -1442,7 +1522,7 @@ const styles = StyleSheet.create({
   dividerLine: {
     flex: 1,
     height: 1,
-    backgroundColor: "#F3F4F6",
+    backgroundColor: "#FFFFF0",
   },
 
   dividerText: {
@@ -1457,7 +1537,7 @@ const styles = StyleSheet.create({
   socialButton: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#FFFFF0",
     borderRadius: 16,
     paddingVertical: 17,
     paddingHorizontal: 20,
@@ -1481,7 +1561,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 16,
     fontWeight: "700",
-    color: "#1F2937",
+    color: "#042C57",
   },
 
   socialArrow: {
@@ -1503,7 +1583,7 @@ const styles = StyleSheet.create({
   },
 
   toggleLink: {
-    color: "#6366F1",
+    color: "#4C4EC7",
     fontWeight: "700",
     fontSize: 15,
     marginLeft: 4,
@@ -1513,9 +1593,8 @@ const styles = StyleSheet.create({
   termsCheckRow: {
     flexDirection: "row",
     alignItems: "flex-start",
-    justifyContent: "center",
-    marginTop: 24,
-    paddingHorizontal: 20,
+    marginTop: 12,
+    paddingHorizontal: 4,
     gap: 10,
   },
 
@@ -1535,7 +1614,7 @@ const styles = StyleSheet.create({
   },
 
   legalInlineLink: {
-    color: "#6366F1",
+    color: "#4C4EC7",
     fontWeight: "600",
     textDecorationLine: "underline",
   },
@@ -1547,7 +1626,7 @@ const styles = StyleSheet.create({
   },
 
   forgotPasswordText: {
-    color: "#6366F1",
+    color: "#4C4EC7",
     fontSize: 14,
     fontWeight: "500",
     textAlign: "center",
@@ -1561,7 +1640,7 @@ const styles = StyleSheet.create({
   },
 
   legalModalContainer: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#FFFFF0",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     maxHeight: height * 0.85,
@@ -1581,7 +1660,7 @@ const styles = StyleSheet.create({
   legalModalTitle: {
     fontSize: 18,
     fontWeight: "800",
-    color: "#0F172A",
+    color: "#042C57",
   },
 
   legalModalBody: {
@@ -1594,7 +1673,7 @@ const styles = StyleSheet.create({
   },
 
   legalSectionCard: {
-    backgroundColor: "#F8FAFC",
+    backgroundColor: "#FFFFF0",
     borderRadius: 12,
     padding: 16,
   },
@@ -1602,7 +1681,7 @@ const styles = StyleSheet.create({
   legalSectionTitle: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#0F172A",
+    color: "#042C57",
     marginBottom: 8,
   },
 
@@ -1625,7 +1704,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 50,
     borderRadius: 14,
-    backgroundColor: "#F3F4F6",
+    backgroundColor: "#FFFFF0",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1640,7 +1719,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 50,
     borderRadius: 14,
-    backgroundColor: "#6366F1",
+    backgroundColor: "#4C4EC7",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1658,7 +1737,7 @@ const styles = StyleSheet.create({
 
   sectionTitle: {
     fontSize: 17,
-    color: "#0F172A",
+    color: "#042C57",
     fontWeight: "800",
     marginBottom: 16,
     letterSpacing: -0.3,
@@ -1669,7 +1748,7 @@ const styles = StyleSheet.create({
   },
 
   roleCard: {
-    backgroundColor: "#F9FAFB",
+    backgroundColor: "#FFFFF0",
     borderRadius: 18,
     padding: 16,
     flexDirection: "row",
@@ -1684,9 +1763,9 @@ const styles = StyleSheet.create({
   },
 
   roleCardActive: {
-    borderColor: "#6366F1",
-    backgroundColor: "#EEF2FF",
-    shadowColor: "#6366F1",
+    borderColor: "#4C4EC7",
+    backgroundColor: "#FFFFF0",
+    shadowColor: "#4C4EC7",
     shadowOpacity: 0.08,
   },
 
@@ -1694,11 +1773,11 @@ const styles = StyleSheet.create({
     width: 50,
     height: 50,
     borderRadius: 25,
-    backgroundColor: "#FFFFFF",
+    backgroundColor: "#FFFFF0",
     justifyContent: "center",
     alignItems: "center",
     marginRight: 16,
-    shadowColor: "#6366F1",
+    shadowColor: "#4C4EC7",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
@@ -1716,12 +1795,12 @@ const styles = StyleSheet.create({
   roleTitle: {
     fontSize: 16,
     fontWeight: "700",
-    color: "#1F2937",
+    color: "#042C57",
     marginBottom: 4,
   },
 
   roleTitleActive: {
-    color: "#6366F1",
+    color: "#4C4EC7",
   },
 
   roleDescription: {
@@ -1735,10 +1814,10 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: "#6366F1",
+    backgroundColor: "#4C4EC7",
     justifyContent: "center",
     alignItems: "center",
-    shadowColor: "#6366F1",
+    shadowColor: "#4C4EC7",
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.15,
     shadowRadius: 6,
@@ -1764,7 +1843,7 @@ const styles = StyleSheet.create({
   },
 
   modalContent: {
-    backgroundColor: "#fff",
+    backgroundColor: "#FFFFF0",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
@@ -1781,14 +1860,14 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 20,
     fontWeight: "800",
-    color: "#111827",
+    color: "#042C57",
   },
 
   modalCloseIcon: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "#F3F4F6",
+    backgroundColor: "#FFFFF0",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -1809,13 +1888,13 @@ const styles = StyleSheet.create({
     padding: 14,
     borderRadius: 12,
     marginBottom: 6,
-    backgroundColor: "#F9FAFB",
+    backgroundColor: "#FFFFF0",
   },
 
   categoryOptionSelected: {
-    backgroundColor: "#EEF2FF",
+    backgroundColor: "#FFFFF0",
     borderWidth: 1.5,
-    borderColor: "#6366F1",
+    borderColor: "#4C4EC7",
   },
 
   categoryOptionIcon: {
@@ -1825,13 +1904,13 @@ const styles = StyleSheet.create({
 
   categoryOptionText: {
     fontSize: 15,
-    color: "#374151",
+    color: "#042C57",
     fontWeight: "500",
     flex: 1,
   },
 
   categoryOptionTextSelected: {
-    color: "#6366F1",
+    color: "#4C4EC7",
     fontWeight: "700",
   },
 
@@ -1839,7 +1918,7 @@ const styles = StyleSheet.create({
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: "#6366F1",
+    backgroundColor: "#4C4EC7",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -1858,7 +1937,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: "#F3F4F6",
+    backgroundColor: "#FFFFF0",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -1900,7 +1979,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     justifyContent: "space-between",
     alignItems: "center",
-    backgroundColor: "#F9FAFB",
+    backgroundColor: "#FFFFF0",
     borderRadius: 16,
     borderWidth: 1.5,
     borderColor: "#E5E7EB",
@@ -1914,7 +1993,7 @@ const styles = StyleSheet.create({
 
   citySelectedText: {
     fontSize: 16,
-    color: "#1F2937",
+    color: "#042C57",
     fontWeight: "500",
   },
 
@@ -1935,7 +2014,7 @@ const styles = StyleSheet.create({
   categoryChip: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#EEF2FF",
+    backgroundColor: "#FFFFF0",
     borderRadius: 24,
     paddingHorizontal: 18,
     paddingVertical: 12,
@@ -1944,8 +2023,8 @@ const styles = StyleSheet.create({
   },
 
   categoryChipActive: {
-    backgroundColor: "#6366F1",
-    borderColor: "#6366F1",
+    backgroundColor: "#4C4EC7",
+    borderColor: "#4C4EC7",
   },
 
   categoryChipIcon: {
@@ -1955,7 +2034,7 @@ const styles = StyleSheet.create({
   categoryChipText: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#6366F1",
+    color: "#4C4EC7",
   },
 
   categoryChipTextActive: {
@@ -1972,7 +2051,7 @@ const styles = StyleSheet.create({
   selectedCategoryTag: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#6366F1",
+    backgroundColor: "#4C4EC7",
     borderRadius: 20,
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -1987,7 +2066,7 @@ const styles = StyleSheet.create({
 
   // ── City Modal ─────────────────────────────────────
   cityModalContent: {
-    backgroundColor: "#fff",
+    backgroundColor: "#FFFFF0",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     padding: 24,
@@ -2005,21 +2084,21 @@ const styles = StyleSheet.create({
     padding: 16,
     borderRadius: 12,
     marginBottom: 6,
-    backgroundColor: "#F9FAFB",
+    backgroundColor: "#FFFFF0",
   },
 
   cityOptionSelected: {
-    backgroundColor: "#EEF2FF",
+    backgroundColor: "#FFFFF0",
   },
 
   cityOptionText: {
     fontSize: 16,
-    color: "#374151",
+    color: "#042C57",
     fontWeight: "500",
   },
 
   cityOptionTextSelected: {
-    color: "#6366F1",
+    color: "#4C4EC7",
     fontWeight: "700",
   },
 });

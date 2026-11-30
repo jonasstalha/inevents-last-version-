@@ -1,5 +1,6 @@
 ﻿import { Ionicons } from '@expo/vector-icons';
 import { collection, getDocs, getFirestore, query, where } from 'firebase/firestore';
+import type { QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -145,7 +146,7 @@ const AnalyticsPage: React.FC<{ gigs?: any[] }> = ({ gigs = [] }) => {
         const orderMap = new Map<string, any>();
         for (const snap of orderSnaps) {
           if (snap && typeof snap.docs !== 'undefined') {
-            snap.docs.forEach(d => orderMap.set(d.id, d));
+            snap.docs.forEach((d: QueryDocumentSnapshot<DocumentData>) => orderMap.set(d.id, d));
           }
         }
 
@@ -179,7 +180,7 @@ const AnalyticsPage: React.FC<{ gigs?: any[] }> = ({ gigs = [] }) => {
           };
         });
 
-        const mappedServices: FirebaseService[] = servicesSnap.docs.map(doc => {
+        const mappedServices: FirebaseService[] = servicesSnap.docs.map((doc: QueryDocumentSnapshot<DocumentData>) => {
           const d = doc.data() as any;
           return {
             id: doc.id,
@@ -297,7 +298,7 @@ const AnalyticsPage: React.FC<{ gigs?: any[] }> = ({ gigs = [] }) => {
   if (loading) {
     return (
       <View style={[styles.centered, { paddingTop: insets.top + 60 }]}>
-        <ActivityIndicator size="large" color="#6a0dad" />
+        <ActivityIndicator size="large" color="#4C4EC7" />
         <Text style={styles.loadingText}>Loading analytics…</Text>
       </View>
     );
@@ -328,19 +329,19 @@ const AnalyticsPage: React.FC<{ gigs?: any[] }> = ({ gigs = [] }) => {
       <View style={styles.statsGrid}>
         <StatCard
           icon="receipt-outline"
-          iconColor="#6a0dad"
+          iconColor="#4C4EC7"
           value={String(filteredOrders.length)}
           label={filter === 'services' ? 'Services Sold' : filter === 'tickets' ? 'Tickets Sold' : 'Total Orders'}
         />
         <StatCard
           icon="cash-outline"
-          iconColor="#4CAF50"
+          iconColor="#04F188"
           value={formatMAD(totalRevenue)}
           label="Revenue (confirmed)"
         />
         <StatCard
           icon="people-outline"
-          iconColor="#2196F3"
+          iconColor="#4C4EC7"
           value={String(activeCustomers)}
           label="Unique Customers"
         />
@@ -408,7 +409,7 @@ const AnalyticsPage: React.FC<{ gigs?: any[] }> = ({ gigs = [] }) => {
                         ? '#f0f0f0'
                         : isLast
                         ? '#00b894'
-                        : '#6a0dad',
+                        : '#4C4EC7',
                       opacity: isZero ? 0.35 : 1,
                     },
                   ]}
@@ -454,7 +455,7 @@ const AnalyticsPage: React.FC<{ gigs?: any[] }> = ({ gigs = [] }) => {
                     {
                       height: barH,
                       width: 22,
-                      backgroundColor: val === 0 ? '#f0f0f0' : '#2196F3',
+                      backgroundColor: val === 0 ? '#f0f0f0' : '#4C4EC7',
                       opacity: val === 0 ? 0.35 : 0.85,
                     },
                   ]}
@@ -480,7 +481,7 @@ const AnalyticsPage: React.FC<{ gigs?: any[] }> = ({ gigs = [] }) => {
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
                   <Text style={styles.serviceOrders}>{orderCount} order{orderCount !== 1 ? 's' : ''}</Text>
-                  <Text style={styles.serviceRevenue}>{formatMAD(orderCount * s.basePrice)}</Text>
+                  <Text style={styles.serviceRevenue}>{formatMAD(orderCount * (s.basePrice ?? 0))}</Text>
                 </View>
               </View>
             );
@@ -545,7 +546,7 @@ const DetailRow = ({ label, value }: { label: string; value: string }) => (
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
     paddingHorizontal: 16,
   },
   centered: {
@@ -568,18 +569,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingVertical: 9,
     borderRadius: 22,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderWidth: 1,
     borderColor: '#e0e0e0',
   },
   pillActive: {
-    backgroundColor: '#6a0dad',
-    borderColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
+    borderColor: '#4C4EC7',
   },
   pillText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#6a0dad',
+    color: '#4C4EC7',
   },
   pillTextActive: {
     color: '#fff',
@@ -593,7 +594,7 @@ const styles = StyleSheet.create({
   },
   statCard: {
     width: '47%',
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     padding: 14,
     alignItems: 'center',
@@ -608,7 +609,7 @@ const styles = StyleSheet.create({
   statValue: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#222',
+    color: '#042C57',
     marginTop: 10,
     marginBottom: 6,
     textAlign: 'center',
@@ -621,7 +622,7 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
   },
   card: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     padding: 16,
     marginBottom: 16,
@@ -640,12 +641,12 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontSize: 17,
     fontWeight: '800',
-    color: '#222',
+    color: '#042C57',
   },
   toggleLink: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#6a0dad',
+    color: '#4C4EC7',
   },
   cardSubtitle: {
     fontSize: 12,
@@ -655,7 +656,7 @@ const styles = StyleSheet.create({
   summaryNum: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#222',
+    color: '#042C57',
   },
   summaryLabel: {
     fontSize: 11,
@@ -673,7 +674,7 @@ const styles = StyleSheet.create({
   serviceName: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#333',
+    color: '#042C57',
   },
   serviceMeta: {
     fontSize: 11,
@@ -683,7 +684,7 @@ const styles = StyleSheet.create({
   serviceOrders: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#2196F3',
+    color: '#4C4EC7',
   },
   serviceRevenue: {
     fontSize: 11,
@@ -757,7 +758,7 @@ const styles = StyleSheet.create({
   detailValue: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#333',
+    color: '#042C57',
     textAlign: 'right',
   },
   // empty

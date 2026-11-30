@@ -1,18 +1,24 @@
 import React from 'react';
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Switch, SafeAreaView, Platform } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Switch, Platform, StatusBar } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useArtistStore } from '../../../src/components/artist/ArtistStore';
 
 const NotificationsPage = () => {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { settings, toggleNotifications, updateNotificationSettings } = useArtistStore();
+  const topInset = Math.max(
+    insets.top,
+    Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0,
+  );
 
   const handleBack = () => {
     router.back();
   };
 
-  const toggleNotificationType = (type: string) => {
+  const toggleNotificationType = (type: keyof typeof settings.notificationSettings) => {
     updateNotificationSettings({
       ...settings.notificationSettings,
       [type]: !settings.notificationSettings[type],
@@ -20,10 +26,10 @@ const NotificationsPage = () => {
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: '#f5f5f5' }}>
-      <View style={styles.header}>
+    <SafeAreaView edges={['bottom']} style={{ flex: 1, backgroundColor: '#FFFFF0' }}>
+      <View style={[styles.header, { paddingTop: topInset + 16 }]}>
         <TouchableOpacity onPress={handleBack} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#6a0dad" />
+          <Ionicons name="arrow-back" size={24} color="#4C4EC7" />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Notification Settings</Text>
       </View>
@@ -38,7 +44,7 @@ const NotificationsPage = () => {
             <Switch
               value={settings.notificationsEnabled}
               onValueChange={toggleNotifications}
-              trackColor={{ false: '#767577', true: '#6a0dad' }}
+              trackColor={{ false: '#767577', true: '#4C4EC7' }}
               thumbColor={settings.notificationsEnabled ? '#fff' : '#f4f3f4'}
             />
           </View>
@@ -54,7 +60,7 @@ const NotificationsPage = () => {
             <Switch
               value={settings.notificationSettings.eventUpdates}
               onValueChange={() => toggleNotificationType('eventUpdates')}
-              trackColor={{ false: '#767577', true: '#6a0dad' }}
+              trackColor={{ false: '#767577', true: '#4C4EC7' }}
               thumbColor={settings.notificationSettings.eventUpdates ? '#fff' : '#f4f3f4'}
             />
           </View>
@@ -67,7 +73,7 @@ const NotificationsPage = () => {
             <Switch
               value={settings.notificationSettings.bookingRequests}
               onValueChange={() => toggleNotificationType('bookingRequests')}
-              trackColor={{ false: '#767577', true: '#6a0dad' }}
+              trackColor={{ false: '#767577', true: '#4C4EC7' }}
               thumbColor={settings.notificationSettings.bookingRequests ? '#fff' : '#f4f3f4'}
             />
           </View>
@@ -80,7 +86,7 @@ const NotificationsPage = () => {
             <Switch
               value={settings.notificationSettings.messages}
               onValueChange={() => toggleNotificationType('messages')}
-              trackColor={{ false: '#767577', true: '#6a0dad' }}
+              trackColor={{ false: '#767577', true: '#4C4EC7' }}
               thumbColor={settings.notificationSettings.messages ? '#fff' : '#f4f3f4'}
             />
           </View>
@@ -93,7 +99,7 @@ const NotificationsPage = () => {
             <Switch
               value={settings.notificationSettings.paymentUpdates}
               onValueChange={() => toggleNotificationType('paymentUpdates')}
-              trackColor={{ false: '#767577', true: '#6a0dad' }}
+              trackColor={{ false: '#767577', true: '#4C4EC7' }}
               thumbColor={settings.notificationSettings.paymentUpdates ? '#fff' : '#f4f3f4'}
             />
           </View>
@@ -106,13 +112,14 @@ const NotificationsPage = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 30,
-    backgroundColor: '#fff',
+    paddingHorizontal: 30,
+    paddingBottom: 30,
+    backgroundColor: '#FFFFF0',
     borderBottomWidth: 1,
     borderBottomColor: '#f0f0f0',
   },
@@ -122,10 +129,10 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
   },
   sectionCard: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     margin: 16,
     padding: 16,
     borderRadius: 12,
@@ -138,7 +145,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 16,
   },
   settingItem: {
@@ -153,7 +160,7 @@ const styles = StyleSheet.create({
   },
   settingLabel: {
     fontSize: 16,
-    color: '#333',
+    color: '#042C57',
     marginBottom: 4,
   },
   settingDescription: {

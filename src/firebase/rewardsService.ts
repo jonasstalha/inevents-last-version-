@@ -363,14 +363,19 @@ export async function awardServiceOrderPoints(
 export async function awardCustomOrderPoints(
   userId:         string,
   customOrderId:  string,
-  serviceName:    string,
+  serviceName?:   string,
   orderAmount?:   number,
 ): Promise<boolean> {
   const basePoints = REWARDS_CONFIG.customOrderPoints;
   const spendingPoints = orderAmount ? Math.floor(orderAmount / REWARDS_CONFIG.spendingRatePerMad) : 0;
   const totalPts = basePoints + spendingPoints;
-  const desc = `Earned ${basePoints} pts (custom order: ${serviceName})${spendingPoints > 0 ? ` + ${spendingPoints} pts (${orderAmount} MAD)` : ''}`;
-  return addPoints(userId, totalPts, 'custom_order', desc, customOrderId, { serviceName, orderAmount, basePoints, spendingPoints });
+  const desc = `Earned ${basePoints} pts (custom order${serviceName ? `: ${serviceName}` : ''})${spendingPoints > 0 ? ` + ${spendingPoints} pts (${orderAmount} MAD)` : ''}`;
+  return addPoints(userId, totalPts, 'custom_order', desc, customOrderId, {
+    ...(serviceName ? { serviceName } : {}),
+    orderAmount,
+    basePoints,
+    spendingPoints,
+  });
 }
 
 export async function awardReviewPoints(

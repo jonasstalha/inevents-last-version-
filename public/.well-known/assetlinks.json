@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.jonass7896.InEvent",
+      "sha256_cert_fingerprints": [
+        "B0:5F:79:E8:45:B6:47:1C:C4:0F:26:3A:23:BF:62:2B:8B:B1:82:F0:54:19:19:E0:E9:08:2E:6E:07:F4:CC:1E"
+      ]
+    }
+  }
+]

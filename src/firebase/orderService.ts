@@ -1,56 +1,7 @@
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, increment, onSnapshot, orderBy, query, setDoc, updateDoc, where, Timestamp, serverTimestamp } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, increment, onSnapshot, query, runTransaction, setDoc, updateDoc, where, Timestamp, serverTimestamp } from 'firebase/firestore';
 import { Order, OrderStatus, OrderType } from '../models/types';
-import { db, firebaseConfigObject } from './firebaseConfig';
-import { removePointsForRelatedOrder } from './rewardsService';
-
-const CLOUD_FUNCTION_BASE_URL = `https://us-central1-${firebaseConfigObject.projectId}.cloudfunctions.net`;
-
-async function sendPhoneNotificationToUser(
-  userId: string,
-  title: string,
-  body: string,
-  data?: Record<string, string>,
-): Promise<void> {
-  try {
-    const response = await fetch(`${CLOUD_FUNCTION_BASE_URL}/sendNotification`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userId,
-        title,
-        body,
-        data,
-      }),
-    });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(errText || `sendNotification failed with ${response.status}`);
-    }
-  } catch (error) {
-    console.warn('Failed sending phone push notification:', error);
-  }
-}
-
-async function createInAppNotification(
-  userId: string,
-  title: string,
-  body: string,
-  actorId?: string,
-): Promise<void> {
-  try {
-    const payload: Record<string, any> = {
-      title,
-      body,
-      isRead: false,
-      createdAt: serverTimestamp(),
-    };
-    if (actorId) payload.artistId = actorId;
-    await addDoc(collection(db, 'users', userId, 'notifications'), payload);
-  } catch (error) {
-    console.warn('Failed creating in-app notification:', error);
-  }
-}
+import { db } from './firebaseConfig';
+import { normalizeTimestamp, sortByCreatedAtDescending, timestampToMillis } from '../utils/timestamps';
 
 export interface CreateOrderInput {
   clientId: string;
@@ -138,15 +89,7 @@ function stripUndefinedDeep<T>(value: T): T {
   return value;
 }
 
-function normalizeTimestamp(value: any): string {
-  if (!value) return new Date().toISOString();
-  if (typeof value === 'string') return value;
-  if (value?.toDate) return value.toDate().toISOString();
-  if (typeof value.seconds === 'number') return new Date(value.seconds * 1000).toISOString();
-  return new Date().toISOString();
-}
-
-function normalizeStatus(status: any): OrderStatus {
+export function normalizeOrderStatus(status: any): OrderStatus {
   if (!status) return 'pending';
   if (status === 'accepted') return 'confirmed';
   if (status === 'declined') return 'rejected';
@@ -157,6 +100,11 @@ function normalizeOrderType(type: any, data: any): OrderType {
   if (type === 'ticket' || type === 'service') return type;
   if (data?.serviceId || data?.serviceName || data?.customization) return 'service';
   return 'ticket';
+}
+
+function normalizeOptionalTimestamp(value: unknown): string | undefined {
+  const millis = timestampToMillis(value);
+  return millis === null ? undefined : new Date(millis).toISOString();
 }
 
 function mapOrderDoc(docSnapshot: any): Order {
@@ -183,7 +131,7 @@ function mapOrderDoc(docSnapshot: any): Order {
     selectedPackage: data.selectedPackage,
     budget: data.budget,
     type: normalizeOrderType(data.type, data),
-    status: normalizeStatus(data.status),
+    status: normalizeOrderStatus(data.status ?? data.orderStatus),
     totalPrice: data.totalPrice || 0,
     currency: data.currency || 'MAD',
     paymentStatus: data.paymentStatus || 'unpaid',
@@ -200,8 +148,8 @@ function mapOrderDoc(docSnapshot: any): Order {
     orderReference: data.orderReference,
     totalQuantity: data.totalQuantity,
     createdAt: normalizeTimestamp(data.createdAt),
-    updatedAt: normalizeTimestamp(data.updatedAt),
-    completedAt: normalizeTimestamp(data.completedAt),
+    updatedAt: normalizeOptionalTimestamp(data.updatedAt),
+    completedAt: normalizeOptionalTimestamp(data.completedAt),
   };
 }
 
@@ -217,21 +165,6 @@ export async function createOrder(input: CreateOrderInput): Promise<string> {
     updatedAt: now,
   });
   await setDoc(orderRef, orderPayload as any);
-
-  // Notify the artist about the new order
-  const clientName = input.clientName || input.personalInfo?.fullName || 'A client';
-  await createInAppNotification(
-    input.artistId,
-    'New Order Received',
-    `${clientName} placed a new order: ${input.serviceName || input.gigTitle || input.ticketName || 'Order'}`,
-    input.clientId,
-  );
-  await sendPhoneNotificationToUser(
-    input.artistId,
-    'New Order',
-    `You have a new order from ${clientName}!`,
-  );
-
   return orderRef.id;
 }
 
@@ -249,17 +182,26 @@ export async function getOrderById(orderId: string): Promise<Order | null> {
 export async function updateOrderStatus(orderId: string, status: OrderStatus): Promise<void> {
   const orderRef = doc(db, 'orders', orderId);
   try {
-    const snapshot = await getDoc(orderRef);
-    const existing = snapshot.exists() ? snapshot.data() : null;
-    console.log('Updating order status - before update', {
-      orderId,
-      status,
-      existingArtistId: existing?.artistId,
-    });
+    await runTransaction(db, async (transaction) => {
+      const snapshot = await transaction.get(orderRef);
+      if (!snapshot.exists()) throw new Error('Order not found');
 
-    await updateDoc(orderRef, {
-      status,
-      updatedAt: serverTimestamp(),
+      const currentStatus = snapshot.data().status ?? snapshot.data().orderStatus ?? 'pending';
+      if (status === 'completed' && currentStatus === 'completed') return;
+      const allowedStatuses = status === 'completed'
+        ? ['confirmed', 'accepted']
+        : ['pending', 'counter_offered'];
+      if (!allowedStatuses.includes(currentStatus)) {
+        throw new Error('This order status can no longer be changed');
+      }
+
+      transaction.update(orderRef, {
+        status,
+        updatedAt: serverTimestamp(),
+        ...(status === 'completed' && !snapshot.data().completedAt
+          ? { completedAt: serverTimestamp() }
+          : {}),
+      });
     });
 
     console.log('SUCCESS STATUS UPDATE:', status);
@@ -273,48 +215,52 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus): P
 
 export async function cancelOrder(orderId: string, clientId: string): Promise<void> {
   const orderRef = doc(db, 'orders', orderId);
-  const snapshot = await getDoc(orderRef);
-  if (!snapshot.exists()) throw new Error('Order not found');
+  const order = await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(orderRef);
+    if (!snapshot.exists()) throw new Error('Order not found');
 
-  const order = snapshot.data() as any;
-  if (order.clientId !== clientId) throw new Error('You can only cancel your own orders');
-  if (!['pending', 'counter_offered', 'confirmed'].includes(order.status)) {
-    throw new Error('This order cannot be cancelled');
-  }
+    const data = snapshot.data();
+    if (data.clientId !== clientId) throw new Error('You can only cancel your own orders');
 
-  const pointsRemoved = await removePointsForRelatedOrder(clientId, orderId);
-  if (!pointsRemoved) throw new Error('Unable to remove order points');
+    const currentStatus = data.status ?? data.orderStatus ?? 'pending';
+    if (!['pending', 'counter_offered'].includes(currentStatus)) {
+      throw new Error('This order can no longer be cancelled');
+    }
 
-  await deleteDoc(orderRef);
+    transaction.update(orderRef, {
+      status: 'cancelled',
+      cancelledAt: serverTimestamp(),
+      cancelledBy: clientId,
+      updatedAt: serverTimestamp(),
+    });
+
+    return data;
+  });
+
 }
 
 export async function confirmOrder(orderId: string): Promise<void> {
   const orderRef = doc(db, 'orders', orderId);
-  const snap = await getDoc(orderRef);
-  const data = snap.data() as any;
-  const acceptedPrice = data?.counterOfferPrice ?? data?.price ?? data?.clientPrice ?? data?.budget ?? data?.totalPrice;
-  await updateDoc(orderRef, {
-    status: 'confirmed',
-    price: acceptedPrice,
-    updatedAt: serverTimestamp(),
+  const data = await runTransaction(db, async (transaction) => {
+    const snap = await transaction.get(orderRef);
+    if (!snap.exists()) throw new Error('Order not found');
+
+    const orderData = snap.data();
+    const currentStatus = orderData.status ?? orderData.orderStatus ?? 'pending';
+    if (!['pending', 'counter_offered'].includes(currentStatus)) {
+      throw new Error('This order can no longer be confirmed');
+    }
+
+    const acceptedPrice = orderData.counterOfferPrice ?? orderData.price ?? orderData.clientPrice ?? orderData.budget ?? orderData.totalPrice;
+    transaction.update(orderRef, {
+      status: 'confirmed',
+      price: acceptedPrice,
+      updatedAt: serverTimestamp(),
+    });
+
+    return orderData;
   });
 
-  // Notify the artist that the customer accepted
-  const artistId = data?.artistId;
-  const clientId = data?.clientId;
-  if (artistId) {
-    await createInAppNotification(
-      artistId,
-      'Order Confirmed',
-      `${data?.clientName || 'A client'} accepted your offer${data?.serviceName || data?.title ? ` for ${data.serviceName || data.title}` : ''}!`,
-      clientId,
-    );
-    await sendPhoneNotificationToUser(
-      artistId,
-      'Order Confirmed',
-      `A client accepted your offer!`,
-    );
-  }
 }
 
 export async function rejectOrder(orderId: string): Promise<void> {
@@ -359,11 +305,20 @@ export async function sendCounterOffer(
   counterPrice: number,
 ): Promise<void> {
   const orderRef = doc(db, 'orders', orderId);
-  await updateDoc(orderRef, {
-    status: 'counter_offered',
-    counterOfferPrice: counterPrice,
-    price: counterPrice,
-    updatedAt: serverTimestamp(),
+  await runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(orderRef);
+    if (!snapshot.exists()) throw new Error('Order not found');
+    const currentStatus = snapshot.data().status ?? snapshot.data().orderStatus ?? 'pending';
+    if (currentStatus !== 'pending') {
+      throw new Error('A counter offer can only be sent for a pending order');
+    }
+
+    transaction.update(orderRef, {
+      status: 'counter_offered',
+      counterOfferPrice: counterPrice,
+      price: counterPrice,
+      updatedAt: serverTimestamp(),
+    });
   });
 }
 
@@ -392,12 +347,12 @@ export function listenOrdersByClient(
   onError?: (error: any) => void,
 ) {
   const ordersRef = collection(db, 'orders');
-  const ordersQuery = query(ordersRef, where('clientId', '==', clientId), orderBy('createdAt', 'desc'));
+  const ordersQuery = query(ordersRef, where('clientId', '==', clientId));
 
   return onSnapshot(
     ordersQuery,
     (snapshot) => {
-      const nextOrders = snapshot.docs.map(mapOrderDoc);
+      const nextOrders = sortByCreatedAtDescending(snapshot.docs.map(mapOrderDoc));
       onNext(nextOrders);
     },
     onError,
@@ -410,53 +365,16 @@ export function listenOrdersByArtist(
   onError?: (error: any) => void,
 ) {
   const ordersRef = collection(db, 'orders');
-  const ordersQuery = query(ordersRef, where('artistId', '==', artistId), orderBy('createdAt', 'desc'));
+  const ordersQuery = query(ordersRef, where('artistId', '==', artistId));
 
   return onSnapshot(
     ordersQuery,
     (snapshot) => {
-      const nextOrders = snapshot.docs.map(mapOrderDoc);
+      const nextOrders = sortByCreatedAtDescending(snapshot.docs.map(mapOrderDoc));
       onNext(nextOrders);
     },
     onError,
   );
-}
-
-export async function sendOrderUpdateNotification(
-  clientUid: string,
-  artistUid: string,
-  orderId: string,
-  orderType: OrderType,
-  status: OrderStatus,
-  title: string,
-  body: string,
-) {
-  const notificationsRef = collection(db, 'users', clientUid, 'notifications');
-  try {
-    console.log('Creating notification', { clientUid, artistUid, orderId, status });
-    await addDoc(notificationsRef, {
-      orderId,
-      artistId: artistUid,
-      orderType,
-      status,
-      title,
-      body,
-      isRead: false,
-      createdAt: serverTimestamp(),
-    });
-    console.log('Notification created', { clientUid, orderId, status });
-
-    await sendPhoneNotificationToUser(clientUid, title, body, {
-      type: 'order_status',
-      orderId,
-      status,
-      orderType,
-      artistUid,
-    });
-  } catch (err) {
-    console.error('Failed creating order notification:', err, { clientUid, artistUid, orderId, status });
-    throw err;
-  }
 }
 
 export function getClientCustomOrdersRealtime(
@@ -465,14 +383,14 @@ export function getClientCustomOrdersRealtime(
   onError?: (error: any) => void,
 ) {
   const ordersRef = collection(db, 'orders');
-  const ordersQuery = query(ordersRef, where('clientId', '==', clientId), orderBy('createdAt', 'desc'));
+  const ordersQuery = query(ordersRef, where('clientId', '==', clientId));
 
   return onSnapshot(
     ordersQuery,
     (snapshot) => {
-      const nextOrders = snapshot.docs
+      const nextOrders = sortByCreatedAtDescending(snapshot.docs
         .map(mapOrderDoc)
-        .filter((order) => order.type === 'service');
+        .filter((order) => order.type === 'service'));
       onNext(nextOrders);
     },
     onError,

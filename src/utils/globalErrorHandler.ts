@@ -1,5 +1,15 @@
 import { Alert, Platform } from 'react-native';
 
+type RuntimeGlobal = typeof globalThis & {
+  process?: {
+    on?: (event: 'unhandledRejection', listener: (reason: unknown) => void) => void;
+  };
+  addEventListener?: (
+    event: 'unhandledrejection',
+    listener: (event: Event) => void,
+  ) => void;
+};
+
 function showFriendlyAlert() {
   try {
     Alert.alert(
@@ -36,16 +46,16 @@ export function installGlobalErrorHandler() {
 
   // Unhandled promise rejections
   try {
-    const anyGlobal: any = global;
-    if (anyGlobal?.process?.on) {
-      anyGlobal.process.on('unhandledRejection', (reason: any) => {
+    const runtimeGlobal = globalThis as RuntimeGlobal;
+    if (runtimeGlobal.process?.on) {
+      runtimeGlobal.process.on('unhandledRejection', (reason) => {
         console.error('Unhandled promise rejection:', reason);
         showFriendlyAlert();
       });
     } else {
       // Fallback for environments exposing window.addEventListener
-      if (typeof (global as any).addEventListener === 'function') {
-        (global as any).addEventListener('unhandledrejection', (evt: any) => {
+      if (typeof runtimeGlobal.addEventListener === 'function') {
+        runtimeGlobal.addEventListener('unhandledrejection', (evt) => {
           console.error('Unhandled rejection event:', evt);
           showFriendlyAlert();
         });

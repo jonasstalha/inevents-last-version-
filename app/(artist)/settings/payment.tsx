@@ -36,11 +36,11 @@ const PaymentMethodsPage = () => {
     <View style={styles.container}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#333" />
+          <Ionicons name="arrow-back" size={24} color="#042C57" />
         </TouchableOpacity>
         <Text style={styles.title}>Payment Methods</Text>
         <TouchableOpacity onPress={showComingSoonPrompt} style={styles.addButton}>
-          <Ionicons name="add" size={24} color="#6a0dad" />
+          <Ionicons name="add" size={24} color="#4C4EC7" />
         </TouchableOpacity>
       </View>
 
@@ -54,10 +54,10 @@ const PaymentMethodsPage = () => {
           
           <View style={styles.emptyState}>
             <LinearGradient
-              colors={['#6a0dad20', '#4a148c10']}
+              colors={['#4C4EC720', '#4C4EC710']}
               style={styles.emptyStateGradient}
             >
-              <Ionicons name="card-outline" size={64} color="#6a0dad" />
+              <Ionicons name="card-outline" size={64} color="#4C4EC7" />
               <Text style={styles.emptyStateTitle}>No Payment Methods</Text>
               <Text style={styles.emptyStateText}>
                 Add your preferred payment methods to receive payments from clients
@@ -67,7 +67,7 @@ const PaymentMethodsPage = () => {
                 onPress={showComingSoonPrompt}
               >
                 <LinearGradient
-                  colors={['#6a0dad', '#4a148c']}
+                  colors={['#4C4EC7', '#4C4EC7']}
                   style={styles.buttonGradient}
                 >
                   <Ionicons name="add-circle-outline" size={20} color="#fff" />
@@ -87,7 +87,7 @@ const PaymentMethodsPage = () => {
               onPress={showComingSoonPrompt}
             >
               <View style={styles.quickActionIcon}>
-                <Ionicons name="card" size={24} color="#6a0dad" />
+                <Ionicons name="card" size={24} color="#4C4EC7" />
               </View>
               <Text style={styles.quickActionText}>Add Credit Card</Text>
             </TouchableOpacity>
@@ -97,7 +97,7 @@ const PaymentMethodsPage = () => {
               onPress={showComingSoonPrompt}
             >
               <View style={styles.quickActionIcon}>
-                <Ionicons name="logo-paypal" size={24} color="#6a0dad" />
+                <Ionicons name="logo-paypal" size={24} color="#4C4EC7" />
               </View>
               <Text style={styles.quickActionText}>Connect PayPal</Text>
             </TouchableOpacity>
@@ -107,7 +107,7 @@ const PaymentMethodsPage = () => {
               onPress={showComingSoonPrompt}
             >
               <View style={styles.quickActionIcon}>
-                <Ionicons name="wallet" size={24} color="#6a0dad" />
+                <Ionicons name="wallet" size={24} color="#4C4EC7" />
               </View>
               <Text style={styles.quickActionText}>Bank Account</Text>
             </TouchableOpacity>
@@ -117,7 +117,7 @@ const PaymentMethodsPage = () => {
               onPress={showComingSoonPrompt}
             >
               <View style={styles.quickActionIcon}>
-                <Ionicons name="phone-portrait" size={24} color="#6a0dad" />
+                <Ionicons name="phone-portrait" size={24} color="#4C4EC7" />
               </View>
               <Text style={styles.quickActionText}>Mobile Money</Text>
             </TouchableOpacity>
@@ -161,7 +161,7 @@ const PaymentMethodsPage = () => {
           >
             <TouchableOpacity activeOpacity={1} style={styles.modalContent}>
               <LinearGradient
-                colors={['#6a0dad', '#4a148c', '#2d0b4d']}
+                colors={['#4C4EC7', '#4C4EC7', '#2d0b4d']}
                 style={styles.modalGradient}
               >
                 <View style={styles.modalHeader}>
@@ -186,35 +186,35 @@ const PaymentMethodsPage = () => {
                   
                   <View style={styles.featureItem}>
                     <View style={styles.featureIcon}>
-                      <Ionicons name="shield-checkmark" size={20} color="#34c759" />
+                      <Ionicons name="shield-checkmark" size={20} color="#04F188" />
                     </View>
                     <Text style={styles.featureText}>Secure Payment Processing</Text>
                   </View>
                   
                   <View style={styles.featureItem}>
                     <View style={styles.featureIcon}>
-                      <Ionicons name="card" size={20} color="#34c759" />
+                      <Ionicons name="card" size={20} color="#04F188" />
                     </View>
                     <Text style={styles.featureText}>Credit/Debit Card Support</Text>
                   </View>
                   
                   <View style={styles.featureItem}>
                     <View style={styles.featureIcon}>
-                      <Ionicons name="logo-paypal" size={20} color="#34c759" />
+                      <Ionicons name="logo-paypal" size={20} color="#04F188" />
                     </View>
                     <Text style={styles.featureText}>PayPal Integration</Text>
                   </View>
                   
                   <View style={styles.featureItem}>
                     <View style={styles.featureIcon}>
-                      <Ionicons name="flash" size={20} color="#34c759" />
+                      <Ionicons name="flash" size={20} color="#04F188" />
                     </View>
                     <Text style={styles.featureText}>Instant Payments</Text>
                   </View>
                   
                   <View style={styles.featureItem}>
                     <View style={styles.featureIcon}>
-                      <Ionicons name="analytics" size={20} color="#34c759" />
+                      <Ionicons name="analytics" size={20} color="#04F188" />
                     </View>
                     <Text style={styles.featureText}>Payment Analytics</Text>
                   </View>
@@ -225,7 +225,7 @@ const PaymentMethodsPage = () => {
                   onPress={hideComingSoonPrompt}
                 >
                   <LinearGradient
-                    colors={['#6a0dad', '#4a148c']}
+                    colors={['#4C4EC7', '#4C4EC7']}
                     style={styles.modalButtonGradient}
                   >
                     <Ionicons name="thumbs-up" size={20} color="#fff" />
@@ -244,14 +244,14 @@ const PaymentMethodsPage = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     padding: 16,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderBottomWidth: 1,
     borderBottomColor: '#f0f0f0',
   },
@@ -261,7 +261,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
   },
   addButton: {
     padding: 8,
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     paddingTop: 16,
   },
   sectionCard: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     padding: 20,
     marginBottom: 16,
@@ -285,7 +285,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 8,
   },
   sectionDescription: {
@@ -306,7 +306,7 @@ const styles = StyleSheet.create({
   emptyStateTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginTop: 16,
     marginBottom: 8,
   },
@@ -342,7 +342,7 @@ const styles = StyleSheet.create({
   quickActionItem: {
     flex: 1,
     minWidth: '45%',
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     padding: 16,
     alignItems: 'center',
@@ -353,7 +353,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 24,
-    backgroundColor: '#6a0dad20',
+    backgroundColor: '#4C4EC720',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 8,
@@ -361,7 +361,7 @@ const styles = StyleSheet.create({
   quickActionText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#333',
+    color: '#042C57',
     textAlign: 'center',
   },
   modalOverlay: {
@@ -375,7 +375,7 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 400,
     borderRadius: 20,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
@@ -426,7 +426,7 @@ const styles = StyleSheet.create({
   },
   modalDescription: {
     fontSize: 16,
-    color: '#333',
+    color: '#042C57',
     textAlign: 'center',
     lineHeight: 22,
     marginBottom: 24,
@@ -443,7 +443,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#34c75920',
+    backgroundColor: '#04F18820',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 12,
@@ -451,7 +451,7 @@ const styles = StyleSheet.create({
   featureText: {
     flex: 1,
     fontSize: 15,
-    color: '#333',
+    color: '#042C57',
     fontWeight: '500',
   },
   modalButton: {

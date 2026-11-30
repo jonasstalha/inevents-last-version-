@@ -48,7 +48,7 @@ export const uploadServiceImage = async (
     // Fallback: read file as base64 and convert to blob using data: URI
     if (!blob) {
       console.log('[uploadServiceImage] using FileSystem fallback for uri:', uploadUri, Platform.OS);
-      const info = await FileSystem.getInfoAsync(uploadUri, { size: false });
+      const info = await FileSystem.getInfoAsync(uploadUri);
       if (!info.exists) throw new Error('File does not exist: ' + uri);
       const base64 = await FileSystem.readAsStringAsync(uploadUri, { encoding: FileSystem.EncodingType.Base64 });
       const dataUrl = `data:image/jpeg;base64,${base64}`;

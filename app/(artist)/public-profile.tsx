@@ -6,7 +6,7 @@ import { getAuth } from 'firebase/auth';
 import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { deleteServiceWithImages, fetchServicesByArtistId } from '../../src/firebase/artistServices';
+import { deleteServiceWithImages, listenServicesByArtistId, fetchServicesByArtistId } from '../../src/firebase/artistServices';
 import { fetchArtistById } from '../../src/firebase/artistsService';
 
 type ServiceCardProps = {
@@ -94,52 +94,62 @@ const PublicProfile = () => {
   const [isOwnProfile, setIsOwnProfile] = useState(false);
 
   useEffect(() => {
-    const fetchProfileAndServices = async () => {
-      const auth = getAuth();
-      const currentUser = auth.currentUser;
-      
-      // Determine which artist ID to fetch
-      const targetArtistId = params.id ? params.id as string : currentUser?.uid;
-      
-      if (!targetArtistId) {
+    const currentUser = getAuth().currentUser;
+    const targetArtistId = params.id ? params.id as string : currentUser?.uid;
+
+    if (!targetArtistId) {
+      setLoading(false);
+      return;
+    }
+
+    let active = true;
+    let currentRating = 0;
+    setIsOwnProfile(!!(currentUser && currentUser.uid === targetArtistId));
+    setLoading(true);
+
+    const unsubscribe = listenServicesByArtistId(
+      targetArtistId,
+      (gigs) => {
+        if (!active) return;
+        setServices(gigs);
+
+        const ratedGigs = gigs.filter((gig) => Number(gig.reviewCount) > 0);
+        const totalReviews = ratedGigs.reduce((sum, gig) => sum + Number(gig.reviewCount || 0), 0);
+        const weightedRating = totalReviews > 0
+          ? ratedGigs.reduce(
+              (sum, gig) => sum + Number(gig.rating || 0) * Number(gig.reviewCount || 0),
+              0,
+            ) / totalReviews
+          : 0;
+        currentRating = weightedRating;
+        setArtistProfile((profile: any) => profile ? { ...profile, rating: weightedRating } : profile);
         setLoading(false);
-        return;
-      }
+      },
+      (error) => {
+        console.error('Error listening to artist services:', error);
+        if (active) setLoading(false);
+      },
+    );
 
-      // Check if this is the current user's own profile
-      const isOwn = !!(currentUser && currentUser.uid === targetArtistId);
-      setIsOwnProfile(isOwn);
-      
-      setLoading(true);
-      try {
-        const artist = await fetchArtistById(targetArtistId);
-        if (artist) {
-          const gigs = await fetchServicesByArtistId(targetArtistId);
-          const ratedGigs = gigs.filter((gig: any) => Number(gig.reviewCount) > 0);
-          const totalReviews = ratedGigs.reduce((sum: number, gig: any) => sum + Number(gig.reviewCount || 0), 0);
-          const weightedRating = totalReviews > 0
-            ? ratedGigs.reduce(
-                (sum: number, gig: any) => sum + Number(gig.rating || 0) * Number(gig.reviewCount || 0),
-                0,
-              ) / totalReviews
-            : 0;
-
+    void fetchArtistById(targetArtistId)
+      .then((artist) => {
+        if (active && artist) {
           setArtistProfile({
             name: artist.name,
             avatar: artist.profileImage || 'https://ui-avatars.com/api/?name=Artist',
             description: artist.bio || '',
-            rating: weightedRating,
+            rating: currentRating,
           });
-          setServices(gigs);
         }
-      } catch (e) {
-        console.error('Error fetching artist profile:', e);
-        // fallback: keep null
-      } finally {
-        setLoading(false);
-      }
+      })
+      .catch((error) => {
+        console.error('Error fetching artist profile:', error);
+      });
+
+    return () => {
+      active = false;
+      unsubscribe();
     };
-    fetchProfileAndServices();
   }, [params.id]);
 
   // Service management functions
@@ -170,15 +180,7 @@ const PublicProfile = () => {
     // Navigate to service creation (Add tab)
     router.push({
       pathname: '/(artist)/ArtistPlatform',
-      params: { tab: 'ticket' }
-    });
-  };
-
-  const handleManageAllServices = () => {
-    // Navigate to orders/services management tab
-    router.push({
-      pathname: '/(artist)/ArtistPlatform',
-      params: { tab: 'calendar' }
+      params: { tab: 'ticket', createService: 'true' }
     });
   };
 
@@ -267,9 +269,9 @@ const PublicProfile = () => {
           {isOwnProfile ? 'My Published Services' : 'Published Services'}
         </Text>
         {isOwnProfile && (
-          <TouchableOpacity style={styles.manageButton} onPress={handleManageAllServices}>
-            <Ionicons name="settings-outline" size={16} color="#fff" style={styles.manageIcon} />
-            <Text style={styles.manageButtonText}>Manage All</Text>
+          <TouchableOpacity style={styles.manageButton} onPress={handleCreateNewService}>
+            <Ionicons name="add-outline" size={16} color="#fff" style={styles.manageIcon} />
+            <Text style={styles.manageButtonText}>Add Service</Text>
           </TouchableOpacity>
         )}
       </View>
@@ -297,12 +299,12 @@ const PublicProfile = () => {
           <Ionicons
             name="arrow-back"
             size={28}
-            color="#6a0dad"
+            color="#4C4EC7"
             onPress={() => router.back()}
             style={styles.backButton}
           />
         </View>
-        <ActivityIndicator size="large" color="#6a0dad" style={styles.loadingIndicator} />
+        <ActivityIndicator size="large" color="#4C4EC7" style={styles.loadingIndicator} />
       </View>
     );
   }
@@ -313,7 +315,7 @@ const PublicProfile = () => {
         <Ionicons
           name="arrow-back"
           size={28}
-          color="#6a0dad"
+          color="#4C4EC7"
           onPress={() => router.back()}
           style={styles.backButton}
         />
@@ -366,11 +368,11 @@ const styles = StyleSheet.create({
   name: {
     fontWeight: 'bold',
     fontSize: 22,
-    color: '#222',
+    color: '#042C57',
   },
   title: {
     fontSize: 15,
-    color: '#6a0dad',
+    color: '#4C4EC7',
     fontWeight: '600',
     marginTop: 2,
   },
@@ -391,7 +393,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 12,
     marginBottom: 16,
-    shadowColor: '#6a0dad',
+    shadowColor: '#4C4EC7',
     shadowOpacity: 0.06,
     shadowRadius: 6,
     elevation: 1,
@@ -399,10 +401,10 @@ const styles = StyleSheet.create({
   categoryTitle: {
     fontWeight: 'bold',
     fontSize: 16,
-    color: '#6a0dad',
+    color: '#4C4EC7',
   },
   serviceCard: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
     padding: 10,
     marginBottom: 8,
@@ -433,7 +435,7 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   backButton: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 20,
     padding: 4,
     shadowColor: '#000',
@@ -456,13 +458,13 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
   profileHeaderCard: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 18,
     marginTop: 40,
     marginBottom: 24,
     paddingVertical: 18,
     paddingHorizontal: 16,
-    shadowColor: '#6a0dad',
+    shadowColor: '#4C4EC7',
     shadowOpacity: 0.08,
     shadowRadius: 8,
     elevation: 2,
@@ -478,7 +480,7 @@ const styles = StyleSheet.create({
     borderColor: '#fff',
     borderRadius: 43,
     overflow: 'hidden',
-    shadowColor: '#6a0dad',
+    shadowColor: '#4C4EC7',
     shadowOpacity: 0.15,
     shadowRadius: 8,
     elevation: 3,
@@ -508,10 +510,10 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontWeight: 'bold',
     fontSize: 18,
-    color: '#6a0dad',
+    color: '#4C4EC7',
   },
   manageButton: {
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 6,
@@ -529,7 +531,7 @@ const styles = StyleSheet.create({
   emptyStateContainer: {
     alignItems: 'center',
     padding: 20,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     borderStyle: 'dashed',
     borderWidth: 2,
@@ -545,7 +547,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   createButton: {
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 8,
@@ -567,7 +569,7 @@ const styles = StyleSheet.create({
   serviceTitle: {
     fontWeight: 'bold',
     fontSize: 16,
-    color: '#222',
+    color: '#042C57',
   },
   serviceCategory: {
     color: '#666',
@@ -582,19 +584,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   serviceStatusText: {
-    color: '#4caf50',
+    color: '#04F188',
     fontSize: 12,
     fontWeight: 'bold',
   },
   statusDot: {
     width: 6,
     height: 6,
-    backgroundColor: '#4caf50',
+    backgroundColor: '#04F188',
     borderRadius: 3,
     marginRight: 4,
   },
   servicePrice: {
-    color: '#6a0dad',
+    color: '#4C4EC7',
     fontWeight: 'bold',
     marginTop: 8,
     marginBottom: 8,
@@ -628,7 +630,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#eef4ff',
   },
   moreImagesText: {
-    color: '#6a0dad',
+    color: '#4C4EC7',
     fontWeight: 'bold',
     fontSize: 12,
   },
@@ -639,7 +641,7 @@ const styles = StyleSheet.create({
   },
   cardButtonPrimary: {
     flex: 1,
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 8,
@@ -653,16 +655,16 @@ const styles = StyleSheet.create({
   },
   cardButtonSecondary: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
     borderWidth: 1,
-    borderColor: '#6a0dad',
+    borderColor: '#4C4EC7',
     paddingVertical: 10,
     paddingHorizontal: 16,
     borderRadius: 8,
     alignItems: 'center',
   },
   cardButtonSecondaryText: {
-    color: '#6a0dad',
+    color: '#4C4EC7',
     fontWeight: 'bold',
     fontSize: 14,
   },
@@ -670,13 +672,13 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 30,
     right: 20,
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     width: 56,
     height: 56,
     borderRadius: 28,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#6a0dad',
+    shadowColor: '#4C4EC7',
     shadowOpacity: 0.3,
     shadowRadius: 8,
     elevation: 8,

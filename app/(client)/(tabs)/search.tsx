@@ -1,9 +1,4 @@
 import {
-  faFacebook,
-  faInstagram,
-  faWhatsapp,
-} from "@fortawesome/free-brands-svg-icons";
-import {
   faArrowRight,
   faAward,
   faBriefcase,
@@ -29,9 +24,9 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/react-native-fontawesome";
 import { Image as CachedImage } from "expo-image";
-import * as Linking from "expo-linking";
+import * as Clipboard from "expo-clipboard";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import * as Sharing from "expo-sharing";
 import React, {
   useCallback,
   useEffect,
@@ -60,7 +55,7 @@ import {
 } from "react-native";
 import * as Animatable from "react-native-animatable";
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { captureRef } from "react-native-view-shot";
+import { captureRef, releaseCapture } from "react-native-view-shot";
 
 import { ArtistCard } from "@/src/components/artist/ArtistCard";
 import { Theme } from "@/src/constants/theme";
@@ -70,10 +65,25 @@ import {
   MarketplaceArtistSummary,
   MarketplaceCursor,
   MarketplaceFilters,
+  MarketplaceSearchResponse,
   MarketplaceServiceSummary,
   searchMarketplace,
 } from "@/src/firebase/marketplaceSearchService";
+import {
+  clearSearchNavigationStartedAt,
+  getSearchNavigationStartedAt,
+} from "@/src/utils/marketplaceNavigationTiming";
 import { Artist } from "@/src/models/types";
+import {
+  createServiceShareCaption,
+  createServiceShareLink,
+  getServicePriceLabel,
+  getServiceRating,
+  type ServiceImageFormat,
+} from "@/src/utils/serviceSharing";
+import {
+  shareServiceImage,
+} from "@/src/utils/shareServiceMedia";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 interface Category {
@@ -90,6 +100,70 @@ interface FeaturedService {
 // ─── Constants ───────────────────────────────────────────────────────────────
 const MARKETPLACE_PAGE_SIZE = 20;
 const MARKETPLACE_SERVICE_PAGE_SIZE = 7;
+const MARKETPLACE_SERVICE_CACHE_KEY = "@marketplace:service-search:v2";
+const MARKETPLACE_SERVICE_CACHE_TTL_MS = 2 * 60 * 1000;
+
+interface CachedMarketplaceServices {
+  requestKey: string;
+  response: MarketplaceSearchResponse<MarketplaceServiceSummary>;
+  cachedAt: number;
+}
+
+const isCachedMarketplaceServices = (value: unknown): value is CachedMarketplaceServices => {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Record<string, unknown>;
+  if (typeof entry.requestKey !== "string" || !entry.response || typeof entry.response !== "object") {
+    return false;
+  }
+  const response = entry.response as Record<string, unknown>;
+  return Array.isArray(response.results)
+    && typeof response.totalHits === "number"
+    && typeof response.hasMore === "boolean"
+    && (response.nextCursor === null || typeof response.nextCursor === "object")
+    && typeof entry.cachedAt === "number"
+    && Number.isFinite(entry.cachedAt);
+};
+
+const readCachedMarketplaceServices = async (
+  requestKey: string,
+): Promise<{ response: MarketplaceSearchResponse<MarketplaceServiceSummary>; isFresh: boolean } | null> => {
+  let raw: string | null;
+  try {
+    raw = await AsyncStorage.getItem(MARKETPLACE_SERVICE_CACHE_KEY);
+  } catch (error) {
+    console.warn("Could not read cached marketplace services:", error);
+    return null;
+  }
+  if (!raw) return null;
+
+  let cached: unknown;
+  try {
+    cached = JSON.parse(raw);
+  } catch (error) {
+    console.warn("Ignoring invalid cached marketplace services:", error);
+    return null;
+  }
+  if (!isCachedMarketplaceServices(cached) || cached.requestKey !== requestKey) return null;
+  const cacheAge = Date.now() - cached.cachedAt;
+  return {
+    response: cached.response,
+    isFresh: cacheAge >= 0 && cacheAge <= MARKETPLACE_SERVICE_CACHE_TTL_MS,
+  };
+};
+
+const writeCachedMarketplaceServices = async (
+  requestKey: string,
+  response: MarketplaceSearchResponse<MarketplaceServiceSummary>,
+) => {
+  try {
+    await AsyncStorage.setItem(
+      MARKETPLACE_SERVICE_CACHE_KEY,
+      JSON.stringify({ requestKey, response, cachedAt: Date.now() } satisfies CachedMarketplaceServices),
+    );
+  } catch (error) {
+    console.warn("Could not cache marketplace services:", error);
+  }
+};
 
 const categories: Category[] = [
   { id: "mariage", name: "Mariage", icon: "heart" },
@@ -130,7 +204,13 @@ const toArtist = (summary: MarketplaceArtistSummary): Artist => ({
   bio: summary.bio,
   storeId: summary.storeId,
   storeName: summary.name,
-  rating: summary.rating,
+  rating: normalizeRating(summary.averageRating, summary.avgRating, summary.rating),
+  ratingCount: normalizeRatingCount(
+    summary.ratingCount,
+    summary.reviewCount,
+    summary.reviewsCount,
+    summary.totalRatings,
+  ),
   categories: summary.categories,
   location: summary.location,
   featured: summary.featured,
@@ -138,7 +218,25 @@ const toArtist = (summary: MarketplaceArtistSummary): Artist => ({
   createdAt: new Date(summary.createdAtTimestamp || 0),
 });
 
-const CARD_ACCENT_COLORS = ["#4f46e5", "#667eea", "#64748b"];
+const normalizeRating = (...values: unknown[]): number => {
+  for (const value of values) {
+    if (value === null || value === undefined || value === "") continue;
+    const rating = Number(value);
+    if (Number.isFinite(rating) && rating > 0 && rating <= 5) return rating;
+  }
+  return 0;
+};
+
+const normalizeRatingCount = (...values: unknown[]): number => {
+  for (const value of values) {
+    if (value === null || value === undefined || value === "") continue;
+    const count = Number(value);
+    if (Number.isFinite(count) && count > 0) return Math.floor(count);
+  }
+  return 0;
+};
+
+const CARD_ACCENT_COLORS = ["#4C4EC7", "#4C4EC7", "#64748b"];
 
 const getIconByName = (iconName: string) => {
   const iconMap: { [key: string]: any } = {
@@ -208,7 +306,7 @@ const SkeletonCard = React.memo(() => {
 
 const skeletonStyles = StyleSheet.create({
   card: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FFFFF0",
     borderRadius: 20,
     overflow: "hidden",
     marginBottom: 16,
@@ -246,7 +344,17 @@ const skeletonStyles = StyleSheet.create({
 
 // ─── Service Card ────────────────────────────────────────────────────────────
 const CachedServiceImage = React.memo(
-  ({ uri, priority }: { uri: string; priority: "high" | "normal" }) => {
+  ({
+    uri,
+    priority,
+    requestKey,
+    onImageLoad,
+  }: {
+    uri: string;
+    priority: "high" | "normal";
+    requestKey: string;
+    onImageLoad?: (requestKey: string) => void;
+  }) => {
     const [loaded, setLoaded] = useState(false);
 
     useEffect(() => {
@@ -272,7 +380,10 @@ const CachedServiceImage = React.memo(
           priority={priority}
           transition={150}
           recyclingKey={uri}
-          onLoad={() => setLoaded(true)}
+          onLoad={() => {
+            setLoaded(true);
+            onImageLoad?.(requestKey);
+          }}
         />
       </>
     );
@@ -284,23 +395,34 @@ interface ServiceCardProps {
   onPress: (service: MarketplaceServiceSummary) => void;
   onShare: (service: MarketplaceServiceSummary) => void;
   index: number;
+  requestKey: string;
+  onImageLoad?: (requestKey: string) => void;
 }
 
 const ServiceCard = React.memo(
-  ({ service, onPress, onShare, index }: ServiceCardProps) => {
+  ({ service, onPress, onShare, index, requestKey, onImageLoad }: ServiceCardProps) => {
     const scaleAnim = useRef(new Animated.Value(1)).current;
     const accentColor = CARD_ACCENT_COLORS[index % CARD_ACCENT_COLORS.length];
-    const ratingCount = Number(service.ratingCount ?? service.totalRaters) || 0;
-    const storedRating = Number(service.rating);
-    const totalRating = Number(service.totalRating);
-    const averageRating =
-      Number.isFinite(storedRating) && storedRating >= 0
-        ? storedRating
-        : ratingCount > 0 && Number.isFinite(totalRating)
-          ? totalRating / ratingCount
-          : 0;
-    const ratingText = averageRating.toFixed(1);
+    const ratingCount = normalizeRatingCount(
+      service.ratingCount,
+      service.reviewCount,
+      service.reviewsCount,
+      service.totalRaters,
+      service.totalRatings,
+    );
+    const totalRating = Number(service.totalRating ?? service.ratingTotal);
+    const ratingFromTotal = ratingCount > 0 && Number.isFinite(totalRating) && totalRating > 0
+      ? totalRating / ratingCount
+      : 0;
+    const averageRating = normalizeRating(
+      service.averageRating,
+      service.avgRating,
+      service.rating,
+      ratingFromTotal,
+    );
+    const ratingText = averageRating > 0 ? averageRating.toFixed(1) : "New";
     const ordersCount = service.ordersCount || 0;
+    const listingImage = service.thumbnail || service.image;
 
     const handlePressIn = useCallback(() => {
       Animated.spring(scaleAnim, {
@@ -336,12 +458,14 @@ const ServiceCard = React.memo(
               { backgroundColor: accentColor },
             ]}
           >
-            {service.image &&
-            typeof service.image === "string" &&
-            service.image.startsWith("http") ? (
+            {listingImage &&
+            typeof listingImage === "string" &&
+            listingImage.startsWith("http") ? (
               <CachedServiceImage
-                uri={service.image}
+                uri={listingImage}
                 priority={index < 7 ? "high" : "normal"}
+                requestKey={requestKey}
+                onImageLoad={onImageLoad}
               />
             ) : (
               <View style={styles.serviceImagePlaceholder}>
@@ -376,7 +500,7 @@ const ServiceCard = React.memo(
               {service.title || "Service disponible"}
             </Text>
 
-            {service.city ? (
+            {service.location || service.city ? (
               <View style={styles.locationRow}>
                 <FontAwesomeIcon
                   icon={faMapPin}
@@ -385,7 +509,7 @@ const ServiceCard = React.memo(
                   style={{ marginRight: 4 }}
                 />
                 <Text style={styles.locationText} numberOfLines={1}>
-                  {service.city}
+                  {service.location || service.city}
                 </Text>
               </View>
             ) : null}
@@ -406,6 +530,9 @@ const ServiceCard = React.memo(
                   style={{ marginRight: 3 }}
                 />
                 <Text style={styles.ratingPillText}>{ratingText}</Text>
+                {ratingCount > 0 ? (
+                  <Text style={styles.ordersText}> · {ratingCount} avis</Text>
+                ) : null}
                 {ordersCount > 0 ? (
                   <Text style={styles.ordersText}> · {ordersCount} cmd</Text>
                 ) : null}
@@ -445,26 +572,46 @@ const ServiceCard = React.memo(
 const StoryImageTemplate = React.memo(
   ({
     service,
-    storyRef,
+    format,
+    captureRef,
+    onAssetsReady,
+    onLayout,
   }: {
-    service: any;
-    storyRef: React.RefObject<View>;
+    service: MarketplaceServiceSummary;
+    format: ServiceImageFormat;
+    captureRef?: React.RefObject<View | null>;
+    onAssetsReady?: (format: ServiceImageFormat) => void;
+    onLayout?: (format: ServiceImageFormat) => void;
   }) => {
-    const totalRating = service.totalRating || 0;
-    const totalRaters = service.totalRaters || 0;
-    const rating =
-      totalRaters > 0 ? (totalRating / totalRaters).toFixed(1) : "N/A";
-    const price = service.basePrice || service.price || 500;
+    const coverUri = service.image || "";
+    const providerAvatar = service.providerImage || "";
+    const requiredImages = [coverUri, providerAvatar].filter(Boolean);
+    const imageKey = `${service.id}:${format}:${coverUri}:${providerAvatar}`;
+    const loadedImageIds = useRef({ key: imageKey, ids: new Set<string>() });
+    const [failedCoverKey, setFailedCoverKey] = useState("");
+    const [failedAvatarKey, setFailedAvatarKey] = useState("");
+    const [settledImageKey, setSettledImageKey] = useState("");
+    const isPost = format === "post";
+    const rating = getServiceRating(service);
+    const price = getServicePriceLabel(service);
     const category = service.category || "Service";
-    const providerName =
-      service.providerName || service.artistName || "Service Provider";
-    const serviceLocation = service.city || service.location || "";
-    const providerAvatar =
-      service.providerImage ||
-      service.profileImage ||
-      service.artistImage ||
-      service.avatar ||
-      "";
+    const providerName = service.providerName || "Prestataire InEvent";
+    const serviceLocation = service.location || service.city || "";
+    const markImageSettled = (id: string) => {
+      if (loadedImageIds.current.key !== imageKey) {
+        loadedImageIds.current = { key: imageKey, ids: new Set<string>() };
+      }
+      loadedImageIds.current.ids.add(id);
+      if (loadedImageIds.current.ids.size >= requiredImages.length) {
+        setSettledImageKey(imageKey);
+      }
+    };
+
+    useEffect(() => {
+      if (requiredImages.length === 0) setSettledImageKey(imageKey);
+      if (settledImageKey === imageKey) onAssetsReady?.(format);
+    }, [format, imageKey, onAssetsReady, requiredImages.length, settledImageKey]);
+
     const initials = providerName
       .split(" ")
       .slice(0, 2)
@@ -473,7 +620,12 @@ const StoryImageTemplate = React.memo(
       .toUpperCase();
 
     return (
-      <View ref={storyRef} style={storyStyles.canvas} collapsable={false}>
+      <View
+        ref={captureRef}
+        style={[storyStyles.canvas, isPost && storyStyles.postCanvas]}
+        collapsable={false}
+        onLayout={() => onLayout?.(format)}
+      >
         {/* Background */}
         <View style={storyStyles.bg} />
 
@@ -486,46 +638,60 @@ const StoryImageTemplate = React.memo(
         <View style={storyStyles.diagonalStripe} />
 
         {/* Cover image */}
-        <View style={storyStyles.coverWrapper}>
-          {service.image || service.cover ? (
+        <View style={[storyStyles.coverWrapper, isPost && storyStyles.postCoverWrapper]}>
+          {coverUri && failedCoverKey !== `${imageKey}:cover` ? (
             <Image
-              source={{ uri: service.image || service.cover }}
-              style={storyStyles.coverImage}
+              source={{ uri: coverUri }}
+              style={[storyStyles.coverImage, isPost && storyStyles.postCoverImage]}
               resizeMode="cover"
+              onLoad={() => markImageSettled("cover")}
+              onError={() => {
+                markImageSettled("cover");
+                setFailedCoverKey(`${imageKey}:cover`);
+              }}
             />
           ) : (
             <View
-              style={[storyStyles.coverImage, { backgroundColor: "#4f46e5" }]}
+              style={[
+                storyStyles.coverImage,
+                isPost && storyStyles.postCoverImage,
+                { backgroundColor: "#4C4EC7" },
+              ]}
             />
           )}
           <View style={storyStyles.coverBottomFade} />
         </View>
 
         {/* Content area */}
-        <View style={storyStyles.content}>
+        <View style={[storyStyles.content, isPost && storyStyles.postContent]}>
           {/* Provider row */}
-          <View style={storyStyles.providerRow}>
-            {providerAvatar ? (
+          <View style={[storyStyles.providerRow, isPost && storyStyles.postProviderRow]}>
+            {providerAvatar && failedAvatarKey !== `${imageKey}:avatar` ? (
               <Image
                 source={{ uri: providerAvatar }}
-                style={storyStyles.avatarImage}
+                style={[storyStyles.avatarImage, isPost && storyStyles.postAvatarImage]}
+                onLoad={() => markImageSettled("avatar")}
+                onError={() => {
+                  markImageSettled("avatar");
+                  setFailedAvatarKey(`${imageKey}:avatar`);
+                }}
               />
             ) : (
-              <View style={storyStyles.avatarCircle}>
+              <View style={[storyStyles.avatarCircle, isPost && storyStyles.postAvatarCircle]}>
                 <Text style={storyStyles.avatarText}>{initials}</Text>
               </View>
             )}
             <View style={{ flex: 1 }}>
-              <Text style={storyStyles.providerName} numberOfLines={1}>
+            <Text style={[storyStyles.providerName, isPost && storyStyles.postProviderName]} numberOfLines={1}>
                 {providerName}
               </Text>
               {serviceLocation ? (
-                <Text style={storyStyles.providerLocation} numberOfLines={1}>
+                <Text style={[storyStyles.providerLocation, isPost && storyStyles.postProviderLocation]} numberOfLines={1}>
                   📍 {serviceLocation}
                 </Text>
               ) : null}
               {service.userId ? (
-                <Text style={storyStyles.profileLabel} numberOfLines={1}>
+                <Text style={[storyStyles.profileLabel, isPost && storyStyles.postProfileLabel]} numberOfLines={1}>
                   Profil du prestataire
                 </Text>
               ) : null}
@@ -533,49 +699,60 @@ const StoryImageTemplate = React.memo(
           </View>
 
           {/* Category pill */}
-          <View style={storyStyles.catPill}>
-            <Text style={storyStyles.catText}>{category.toUpperCase()}</Text>
+          <View style={[storyStyles.catPill, isPost && storyStyles.postCatPill]}>
+            <Text style={[storyStyles.catText, isPost && storyStyles.postCatText]}>{category.toUpperCase()}</Text>
           </View>
 
           {/* Title */}
-          <Text style={storyStyles.title} numberOfLines={2}>
-            {service.title || "Service Exceptionnel"}
+          <Text style={[storyStyles.title, isPost && storyStyles.postTitle]} numberOfLines={2}>
+            {service.title || "Service InEvent"}
           </Text>
 
           {/* Description */}
-          <Text style={storyStyles.desc} numberOfLines={3}>
-            {service.description ||
-              "Découvrez ce service unique et contactez le prestataire dès maintenant."}
+          <Text style={[storyStyles.desc, isPost && storyStyles.postDesc]} numberOfLines={3}>
+            {service.description || "Contactez le prestataire pour en savoir plus."}
           </Text>
 
           {/* Metrics row */}
-          <View style={storyStyles.metricsRow}>
-            <View style={storyStyles.priceChip}>
-              <Text style={storyStyles.priceLabel}>À PARTIR DE</Text>
-              <Text style={storyStyles.priceValue}>{price} MAD</Text>
+          <View style={[storyStyles.metricsRow, isPost && storyStyles.postMetricsRow]}>
+            <View style={[storyStyles.priceChip, isPost && storyStyles.postPriceChip]}>
+              <Text style={[storyStyles.priceLabel, isPost && storyStyles.postPriceLabel]}>
+                {price === "Prix sur demande" ? "TARIF" : "À PARTIR DE"}
+              </Text>
+              <Text style={[storyStyles.priceValue, isPost && storyStyles.postPriceValue]}>{price}</Text>
             </View>
-            <View style={storyStyles.ratingChip}>
-              <Text style={storyStyles.ratingIcon}>★</Text>
-              <Text style={storyStyles.ratingValue}>{rating}</Text>
-              <Text style={storyStyles.ratingCount}>({totalRaters})</Text>
-            </View>
+            {rating ? (
+              <View style={[storyStyles.ratingChip, isPost && storyStyles.postRatingChip]}>
+                <Text style={[storyStyles.ratingIcon, isPost && storyStyles.postRatingIcon]}>★</Text>
+                <Text style={[storyStyles.ratingValue, isPost && storyStyles.postRatingValue]}>{rating.value}</Text>
+                <Text style={[storyStyles.ratingCount, isPost && storyStyles.postRatingCount]}>
+                  ({rating.count})
+                </Text>
+              </View>
+            ) : (
+              <View style={[storyStyles.ratingChip, isPost && storyStyles.postRatingChip]}>
+                <Text style={[storyStyles.ratingCount, isPost && storyStyles.postRatingCount]}>
+                  Nouveau service
+                </Text>
+              </View>
+            )}
           </View>
 
           {/* Divider */}
-          <View style={storyStyles.divider} />
+          <View style={[storyStyles.divider, isPost && storyStyles.postDivider]} />
 
           {/* CTA */}
           <View style={storyStyles.ctaRow}>
-            <View style={storyStyles.ctaBtn}>
-              <Text style={storyStyles.ctaText}>Réserver Maintenant →</Text>
+            <View style={[storyStyles.ctaBtn, isPost && storyStyles.postCtaBtn]}>
+              <Text style={[storyStyles.ctaText, isPost && storyStyles.postCtaText]}>Découvrir le service →</Text>
             </View>
           </View>
         </View>
 
         {/* Footer branding */}
-        <View style={storyStyles.footer}>
+        <View style={[storyStyles.footer, isPost && storyStyles.postFooter]}>
           <View style={storyStyles.footerDot} />
-          <Text style={storyStyles.footerBrand}>InEvent</Text>
+          <Text style={[storyStyles.footerBrand, isPost && storyStyles.postFooterBrand]}>InEvent</Text>
           <View style={storyStyles.footerDot} />
         </View>
       </View>
@@ -587,13 +764,13 @@ const storyStyles = StyleSheet.create({
   canvas: {
     width: 1080,
     height: 1920,
-    backgroundColor: "#0a0f1e",
+    backgroundColor: "#042C57",
     overflow: "hidden",
     position: "relative",
   },
   bg: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "#0a0f1e",
+    ...StyleSheet.absoluteFill,
+    backgroundColor: "#042C57",
   },
   orb: {
     position: "absolute",
@@ -664,7 +841,7 @@ const storyStyles = StyleSheet.create({
     width: 88,
     height: 88,
     borderRadius: 44,
-    backgroundColor: "#4f46e5",
+    backgroundColor: "#4C4EC7",
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 3,
@@ -735,7 +912,7 @@ const storyStyles = StyleSheet.create({
     marginBottom: 40,
   },
   priceChip: {
-    backgroundColor: "#10b981",
+    backgroundColor: "#04F188",
     borderRadius: 20,
     paddingHorizontal: 36,
     paddingVertical: 20,
@@ -785,7 +962,7 @@ const storyStyles = StyleSheet.create({
     alignItems: "flex-start",
   },
   ctaBtn: {
-    backgroundColor: "#4f46e5",
+    backgroundColor: "#4C4EC7",
     borderRadius: 20,
     paddingVertical: 28,
     paddingHorizontal: 56,
@@ -818,6 +995,33 @@ const storyStyles = StyleSheet.create({
     color: "#818cf8",
     letterSpacing: 4,
   },
+  postCanvas: { height: 1350 },
+  postCoverWrapper: { height: 420, borderBottomLeftRadius: 40, borderBottomRightRadius: 40 },
+  postCoverImage: { height: "100%" },
+  postContent: { paddingHorizontal: 64, paddingTop: 32 },
+  postProviderRow: { marginBottom: 20, gap: 20 },
+  postAvatarImage: { width: 72, height: 72, borderRadius: 36 },
+  postAvatarCircle: { width: 72, height: 72, borderRadius: 36 },
+  postProviderName: { fontSize: 30 },
+  postProviderLocation: { fontSize: 20, marginTop: 4 },
+  postProfileLabel: { fontSize: 16, marginTop: 4 },
+  postCatPill: { paddingHorizontal: 24, paddingVertical: 8, marginBottom: 18 },
+  postCatText: { fontSize: 18, letterSpacing: 2 },
+  postTitle: { fontSize: 42, lineHeight: 50, marginBottom: 16 },
+  postDesc: { fontSize: 24, lineHeight: 34, marginBottom: 24 },
+  postMetricsRow: { gap: 16, marginBottom: 20 },
+  postPriceChip: { borderRadius: 16, paddingHorizontal: 24, paddingVertical: 14 },
+  postPriceLabel: { fontSize: 15, letterSpacing: 1 },
+  postPriceValue: { fontSize: 28 },
+  postRatingChip: { borderRadius: 16, paddingHorizontal: 20, paddingVertical: 14, gap: 6 },
+  postRatingIcon: { fontSize: 22 },
+  postRatingValue: { fontSize: 28 },
+  postRatingCount: { fontSize: 16 },
+  postDivider: { marginBottom: 24 },
+  postCtaBtn: { borderRadius: 16, paddingVertical: 18, paddingHorizontal: 32 },
+  postCtaText: { fontSize: 24 },
+  postFooter: { bottom: 36, gap: 14 },
+  postFooterBrand: { fontSize: 22 },
 });
 
 // ─── Main Screen ─────────────────────────────────────────────────────────────
@@ -827,6 +1031,21 @@ export default function SearchScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
+  const searchRenderedAtRef = useRef(Date.now());
+  const authWaitStartedAtRef = useRef(Date.now());
+  const authWaitLoggedRef = useRef(false);
+
+  useEffect(() => {
+    if (__DEV__) {
+      const navigationStartedAt = getSearchNavigationStartedAt();
+      console.info("Marketplace Search mounted", {
+        renderToEffectMs: Date.now() - searchRenderedAtRef.current,
+        navigationToMountMs: navigationStartedAt === null
+          ? null
+          : Date.now() - navigationStartedAt,
+      });
+    }
+  }, []);
 
   // Artists state
   const [artists, setArtists] = useState<Artist[]>([]);
@@ -836,9 +1055,37 @@ export default function SearchScreen() {
 
   // Search requests are not cancellable through Callable Functions; ignore stale generations.
   const requestGenerationRef = useRef(0);
+  const firstPageLoadingRef = useRef(false);
   const cursorRef = useRef<MarketplaceCursor | null>(null);
   const hasMoreRef = useRef(true);
   const loadingMoreRef = useRef(false);
+  const servicePageStateRef = useRef<{
+    requestKey: string | null;
+    cursor: MarketplaceCursor | null;
+    hasMore: boolean;
+  }>({ requestKey: null, cursor: null, hasMore: false });
+  const artistPageStateRef = useRef<{
+    requestKey: string | null;
+    cursor: MarketplaceCursor | null;
+    hasMore: boolean;
+  }>({ requestKey: null, cursor: null, hasMore: false });
+  const loadedServiceRequestKeyRef = useRef<string | null>(null);
+  const loadedArtistRequestKeyRef = useRef<string | null>(null);
+  const serviceRequestStartedRef = useRef<{ requestKey: string; startedAt: number } | null>(null);
+  const firstVisibleServiceLogKeyRef = useRef<string | null>(null);
+  const firstVisibleServiceImageLogKeyRef = useRef<string | null>(null);
+
+  const logFirstServiceImageLoad = useCallback((requestKey: string) => {
+    if (firstVisibleServiceImageLogKeyRef.current === requestKey) return;
+    const requestTiming = serviceRequestStartedRef.current;
+    if (requestTiming?.requestKey !== requestKey) return;
+    firstVisibleServiceImageLogKeyRef.current = requestKey;
+    if (__DEV__) {
+      console.info("Marketplace first service image loaded", {
+        durationMs: Date.now() - requestTiming.startedAt,
+      });
+    }
+  }, []);
 
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMoreDisplay, setHasMoreDisplay] = useState(true);
@@ -847,6 +1094,7 @@ export default function SearchScreen() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [paginationError, setPaginationError] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const lastRetryCountRef = useRef(retryCount);
 
   // Search & filter state
   const [searchQuery, setSearchQuery] = useState("");
@@ -855,6 +1103,18 @@ export default function SearchScreen() {
   const [activeTab, setActiveTab] = useState("services");
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [serviceDataKey, setServiceDataKey] = useState<string | null>(null);
+  const lastRetryTabRef = useRef(activeTab);
+
+  useEffect(() => {
+    if (authLoading || authWaitLoggedRef.current) return;
+    authWaitLoggedRef.current = true;
+    if (__DEV__) {
+      console.info("Marketplace auth ready", {
+        durationMs: Date.now() - authWaitStartedAtRef.current,
+      });
+    }
+  }, [authLoading]);
 
   // Filter modal state
   const [showFilterModal, setShowFilterModal] = useState(false);
@@ -866,9 +1126,20 @@ export default function SearchScreen() {
   // Share state
   const [showShareModal, setShowShareModal] = useState(false);
   const [selectedServiceForShare, setSelectedServiceForShare] =
-    useState<any>(null);
+    useState<MarketplaceServiceSummary | null>(null);
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
-  const storyTemplateRef = useRef<any>(null);
+  const [isSharing, setIsSharing] = useState(false);
+  const [shareFormat, setShareFormat] = useState<ServiceImageFormat>("story");
+  const [captureReady, setCaptureReady] = useState(false);
+  const [captureInstanceKey, setCaptureInstanceKey] = useState(0);
+  const captureTemplateRef = useRef<View | null>(null);
+  const shareOperationLockRef = useRef(false);
+  const captureReadinessRef = useRef<{
+    assetsReady: boolean;
+    layoutReady: boolean;
+    resolve: (() => void) | null;
+    timer: ReturnType<typeof setTimeout> | null;
+  }>({ assetsReady: false, layoutReady: false, resolve: null, timer: null });
 
   // ── Build filter object ───────────────────────────────────────────────────
   const activeFilters = useMemo(
@@ -882,41 +1153,131 @@ export default function SearchScreen() {
     [priceMin, priceMax, minRating, selectedCity, selectedCategory],
   );
 
-  const serviceResults = services;
+  const serviceRequestKey = useMemo(
+    () => JSON.stringify({
+      kind: "services",
+      query: searchQuery.trim(),
+      filters: activeFilters,
+    }),
+    [activeFilters, searchQuery],
+  );
+  const artistRequestKey = useMemo(
+    () => JSON.stringify({
+      kind: "artists",
+      query: searchQuery.trim(),
+      category: activeFilters.category,
+    }),
+    [activeFilters.category, searchQuery],
+  );
+  const serviceDataKeyRef = useRef(serviceDataKey);
+  const servicesRef = useRef(services);
+  serviceDataKeyRef.current = serviceDataKey;
+  servicesRef.current = services;
+
+  const serviceResults = serviceDataKey === serviceRequestKey ? services : [];
   const artistResults = artists;
 
   // ── Query the active marketplace tab ──────────────────────────────────────
   useEffect(() => {
     const generation = ++requestGenerationRef.current;
-    if (authLoading) {
-      setIsLoading(true);
-      return;
-    }
-
     const kind = activeTab === 'artists' ? 'artists' : 'services';
     const filters: MarketplaceFilters = kind === 'services'
       ? activeFilters
       : { category: activeFilters.category };
+    const requestKey = kind === 'services' ? serviceRequestKey : artistRequestKey;
+    const shouldForceReload = lastRetryCountRef.current !== retryCount
+      && lastRetryTabRef.current === activeTab;
+    lastRetryCountRef.current = retryCount;
+    lastRetryTabRef.current = activeTab;
+    const pageState = kind === 'services' ? servicePageStateRef.current : artistPageStateRef.current;
 
-    cursorRef.current = null;
-    hasMoreRef.current = false;
+    if (pageState.requestKey === requestKey) {
+      cursorRef.current = pageState.cursor;
+      hasMoreRef.current = pageState.hasMore;
+    } else {
+      cursorRef.current = null;
+      hasMoreRef.current = false;
+      pageState.requestKey = requestKey;
+      pageState.cursor = null;
+      pageState.hasMore = false;
+    }
+    firstPageLoadingRef.current = false;
     loadingMoreRef.current = false;
     setLoadingMore(false);
-    setHasMoreDisplay(false);
+    setHasMoreDisplay(hasMoreRef.current);
     setPaginationError(null);
     setSearchError(null);
-    setIsLoading(true);
+
     if (kind === 'services') {
-      setLocalServices([]);
-      setServiceTotalHits(0);
+      serviceRequestStartedRef.current = { requestKey, startedAt: Date.now() };
+      firstVisibleServiceLogKeyRef.current = null;
+      firstVisibleServiceImageLogKeyRef.current = null;
+      setIsLoading(!(serviceDataKeyRef.current === requestKey && servicesRef.current.length > 0));
     } else {
-      setArtists([]);
-      setArtistTotalHits(0);
+      setIsLoading(loadedArtistRequestKeyRef.current !== requestKey);
     }
 
+    if (__DEV__) {
+      console.info("Marketplace request scheduled", {
+        kind,
+        durationSinceMountMs: Date.now() - searchRenderedAtRef.current,
+        debounceMs: searchQuery.trim() ? 250 : 0,
+      });
+    }
+
+    firstPageLoadingRef.current = true;
     const timeout = setTimeout(async () => {
       try {
         if (kind === 'services') {
+          if (!shouldForceReload && loadedServiceRequestKeyRef.current === requestKey) {
+            return;
+          }
+
+          if (__DEV__) {
+            console.info("Marketplace service cache lookup started", {
+              durationSinceMountMs: Date.now() - searchRenderedAtRef.current,
+            });
+          }
+          const cacheLookupStartedAt = Date.now();
+          const cachedEntry = await readCachedMarketplaceServices(requestKey);
+          if (__DEV__) {
+            console.info("Marketplace service cache lookup completed", {
+              durationMs: Date.now() - cacheLookupStartedAt,
+              hit: Boolean(cachedEntry),
+              isFresh: cachedEntry?.isFresh ?? false,
+            });
+          }
+          if (generation !== requestGenerationRef.current) return;
+          if (cachedEntry) {
+            const cachedResponse = cachedEntry.response;
+            setLocalServices(cachedResponse.results);
+            setServiceDataKey(requestKey);
+            setServiceTotalHits(cachedResponse.totalHits);
+            cursorRef.current = cachedResponse.nextCursor;
+            hasMoreRef.current = cachedResponse.hasMore;
+            pageState.requestKey = requestKey;
+            pageState.cursor = cachedResponse.nextCursor;
+            pageState.hasMore = cachedResponse.hasMore;
+            setHasMoreDisplay(cachedResponse.hasMore);
+            if (__DEV__) {
+              console.info("Marketplace service cache hit", {
+                resultCount: cachedResponse.results.length,
+                isFresh: cachedEntry.isFresh,
+              });
+            }
+            if (cachedEntry.isFresh && !shouldForceReload) {
+              loadedServiceRequestKeyRef.current = requestKey;
+              return;
+            }
+          }
+
+          if (__DEV__) {
+            console.info("Marketplace service callable scheduled", {
+              durationSinceMountMs: Date.now() - searchRenderedAtRef.current,
+              cacheHit: Boolean(cachedEntry),
+              cacheFresh: cachedEntry?.isFresh ?? false,
+            });
+          }
           const response = await searchMarketplace<MarketplaceServiceSummary>({
             kind,
             query: searchQuery,
@@ -926,11 +1287,23 @@ export default function SearchScreen() {
           });
           if (generation !== requestGenerationRef.current) return;
           setLocalServices(response.results);
+          setServiceDataKey(requestKey);
           setServiceTotalHits(response.totalHits);
           cursorRef.current = response.nextCursor;
           hasMoreRef.current = response.hasMore;
+          pageState.requestKey = requestKey;
+          pageState.cursor = response.nextCursor;
+          pageState.hasMore = response.hasMore;
           setHasMoreDisplay(response.hasMore);
+          loadedServiceRequestKeyRef.current = requestKey;
+          void writeCachedMarketplaceServices(requestKey, response);
         } else {
+          if (!shouldForceReload && loadedArtistRequestKeyRef.current === requestKey) {
+            return;
+          }
+
+          setArtists([]);
+          setArtistTotalHits(0);
           const response = await searchMarketplace<MarketplaceArtistSummary>({
             kind,
             query: searchQuery,
@@ -943,7 +1316,11 @@ export default function SearchScreen() {
           setArtistTotalHits(response.totalHits);
           cursorRef.current = response.nextCursor;
           hasMoreRef.current = response.hasMore;
+          pageState.requestKey = requestKey;
+          pageState.cursor = response.nextCursor;
+          pageState.hasMore = response.hasMore;
           setHasMoreDisplay(response.hasMore);
+          loadedArtistRequestKeyRef.current = requestKey;
         }
       } catch (error) {
         if (generation !== requestGenerationRef.current) return;
@@ -951,17 +1328,28 @@ export default function SearchScreen() {
         setSearchError('Could not load results. Check your connection and try again.');
       } finally {
         if (generation === requestGenerationRef.current) {
+          firstPageLoadingRef.current = false;
           setIsLoading(false);
           setRefreshing(false);
         }
       }
     }, searchQuery.trim() ? 250 : 0);
 
-    return () => clearTimeout(timeout);
-  }, [activeTab, activeFilters, authLoading, retryCount, searchQuery]);
+    return () => {
+      clearTimeout(timeout);
+      if (generation === requestGenerationRef.current) {
+        firstPageLoadingRef.current = false;
+      }
+    };
+  }, [activeTab, activeFilters, retryCount, searchQuery, serviceRequestKey]);
 
   const loadMore = useCallback(async () => {
-    if (loadingMoreRef.current || !hasMoreRef.current || !cursorRef.current) return;
+    if (
+      firstPageLoadingRef.current
+      || loadingMoreRef.current
+      || !hasMoreRef.current
+      || !cursorRef.current
+    ) return;
 
     const generation = requestGenerationRef.current;
     const kind = activeTab === 'artists' ? 'artists' : 'services';
@@ -992,6 +1380,8 @@ export default function SearchScreen() {
         setServiceTotalHits(response.totalHits);
         cursorRef.current = response.nextCursor;
         hasMoreRef.current = response.hasMore;
+        servicePageStateRef.current.cursor = response.nextCursor;
+        servicePageStateRef.current.hasMore = response.hasMore;
         setHasMoreDisplay(response.hasMore);
       } else {
         const response = await searchMarketplace<MarketplaceArtistSummary>({
@@ -1010,6 +1400,8 @@ export default function SearchScreen() {
         setArtistTotalHits(response.totalHits);
         cursorRef.current = response.nextCursor;
         hasMoreRef.current = response.hasMore;
+        artistPageStateRef.current.cursor = response.nextCursor;
+        artistPageStateRef.current.hasMore = response.hasMore;
         setHasMoreDisplay(response.hasMore);
       }
     } catch (error) {
@@ -1057,7 +1449,7 @@ export default function SearchScreen() {
   }, [router]);
 
   const handleArtistPress = useCallback(
-    (artistId: string) => router.push(`/artist-profile?id=${artistId}`),
+    (artistId: string) => router.push({ pathname: '/artist-profile', params: { id: artistId } }),
     [router],
   );
 
@@ -1089,8 +1481,10 @@ export default function SearchScreen() {
     [isArtistSaved, saveArtist, unsaveArtist, user, router],
   );
 
-  const handleShareService = useCallback((service: any) => {
+  const handleShareService = useCallback((service: MarketplaceServiceSummary) => {
     setSelectedServiceForShare(service);
+    setCaptureReady(false);
+    setShareFormat("story");
     setShowShareModal(true);
   }, []);
 
@@ -1109,95 +1503,118 @@ export default function SearchScreen() {
   }, []);
 
   // ── Share helpers ─────────────────────────────────────────────────────────
-  const generateStoryUri = async (): Promise<string | null> => {
-    if (!storyTemplateRef.current || !selectedServiceForShare) return null;
-    setIsGeneratingImage(true);
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      const uri = await captureRef(storyTemplateRef, {
-        format: "png",
-        quality: 1,
-        result: "tmpfile",
-      });
-      return uri;
-    } catch (err) {
-      Alert.alert("Erreur", "Impossible de générer l'image.");
-      return null;
-    } finally {
-      setIsGeneratingImage(false);
-    }
-  };
-
-  const closeShareModal = useCallback(() => {
-    setShowShareModal(false);
-    setSelectedServiceForShare(null);
+  const notifyCaptureReady = useCallback(() => {
+    const readiness = captureReadinessRef.current;
+    if (!readiness.assetsReady || !readiness.layoutReady) return;
+    setCaptureReady(true);
+    if (readiness.timer) clearTimeout(readiness.timer);
+    readiness.timer = null;
+    readiness.resolve?.();
+    readiness.resolve = null;
   }, []);
 
-  const shareToInstagram = async () => {
-    const uri = await generateStoryUri();
-    if (!uri) return;
-    try {
-      await Sharing.shareAsync(uri, {
-        mimeType: "image/png",
-        UTI: "public.png",
-        dialogTitle: "Ajouter à la Story Instagram",
-      });
-      closeShareModal();
-    } catch {}
+  const onCaptureAssetsReady = useCallback((format: ServiceImageFormat) => {
+    if (format !== shareFormat) return;
+    captureReadinessRef.current.assetsReady = true;
+    notifyCaptureReady();
+  }, [notifyCaptureReady, shareFormat]);
+
+  const onCaptureLayout = useCallback((format: ServiceImageFormat) => {
+    if (format !== shareFormat) return;
+    captureReadinessRef.current.layoutReady = true;
+    notifyCaptureReady();
+  }, [notifyCaptureReady, shareFormat]);
+
+  const generateServiceImage = async (format: ServiceImageFormat) => {
+    if (!selectedServiceForShare) throw new Error("Aucun service sélectionné.");
+
+    setCaptureReady(false);
+    captureReadinessRef.current = {
+      assetsReady: false,
+      layoutReady: false,
+      resolve: null,
+      timer: null,
+    };
+    setShareFormat(format);
+    setCaptureInstanceKey((current) => current + 1);
+
+    await new Promise<void>((resolve, reject) => {
+      const readiness = captureReadinessRef.current;
+      readiness.resolve = resolve;
+      readiness.timer = setTimeout(() => {
+        readiness.resolve = null;
+        reject(new Error("Le visuel n’a pas pu terminer son chargement."));
+      }, 20000);
+    });
+
+    const captureView = captureTemplateRef.current;
+    if (!captureView) throw new Error("Le visuel à partager n’est pas prêt.");
+    return captureRef(captureView, {
+      format: "png",
+      quality: 1,
+      result: "tmpfile",
+      width: 1080,
+      height: format === "story" ? 1920 : 1350,
+    });
   };
 
-  const shareToFacebook = async () => {
-    const uri = await generateStoryUri();
-    if (!uri) return;
+  const isShareCancellation = (error: unknown) =>
+    error instanceof Error && /cancel|dismiss|abort/i.test(error.name + error.message);
+
+  const withShareOperation = async (
+    operation: (generatedUri: string | null) => Promise<void>,
+    generateFormat?: ServiceImageFormat,
+  ) => {
+    if (shareOperationLockRef.current) return;
+    shareOperationLockRef.current = true;
+    setIsSharing(true);
+    setIsGeneratingImage(Boolean(generateFormat));
+    let generatedUri: string | null = null;
+
     try {
-      await Sharing.shareAsync(uri, {
-        mimeType: "image/png",
-        UTI: "public.png",
-        dialogTitle: "Ajouter à la Story Facebook",
-      });
-      closeShareModal();
-    } catch {}
-  };
-
-  const shareToWhatsApp = async () => {
-    const uri = await generateStoryUri();
-    if (!uri) return;
-    try {
-      await Sharing.shareAsync(uri, {
-        mimeType: "image/png",
-        dialogTitle: "Partager via WhatsApp",
-      });
-      closeShareModal();
-    } catch {}
-  };
-
-  const copyLink = async () => {
-    if (!selectedServiceForShare) return;
-    try {
-      const serviceUrl = Linking.createURL(
-        `/(client)/(hidden)/gig/${selectedServiceForShare.id}?userId=${encodeURIComponent(selectedServiceForShare.userId)}`,
-      );
-      const profileUrl = selectedServiceForShare.userId
-        ? Linking.createURL(`/artist-profile?id=${selectedServiceForShare.userId}`)
-        : null;
-
-      const message = [
-        `${selectedServiceForShare.title}`,
-        profileUrl ? `Profil du prestataire: ${profileUrl}` : null,
-        `Service: ${serviceUrl}`,
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-
-      await Share.share({
-        message,
-        title: selectedServiceForShare.title,
-      });
-      closeShareModal();
-    } catch {
-      Alert.alert("Erreur", "Impossible de copier le lien.");
+      if (generateFormat) generatedUri = await generateServiceImage(generateFormat);
+      await operation(generatedUri);
+    } catch (error) {
+      if (!isShareCancellation(error)) {
+        console.error("Service sharing failed:", error);
+        Alert.alert(
+          "Partage impossible",
+          error instanceof Error ? error.message : "Une erreur inattendue est survenue.",
+        );
+      }
+    } finally {
+      if (generatedUri) releaseCapture(generatedUri);
+      const readiness = captureReadinessRef.current;
+      if (readiness.timer) clearTimeout(readiness.timer);
+      readiness.timer = null;
+      readiness.resolve = null;
+      shareOperationLockRef.current = false;
+      setIsGeneratingImage(false);
+      setIsSharing(false);
     }
   };
+
+  const runImageShare = (format: ServiceImageFormat) => withShareOperation(async (generatedUri) => {
+    if (!selectedServiceForShare || !generatedUri) {
+      throw new Error("Le fichier image n’a pas été généré.");
+    }
+    const caption = createServiceShareCaption(selectedServiceForShare);
+    await shareServiceImage(generatedUri, caption, "system");
+  }, format);
+
+  const closeShareModal = useCallback(() => {
+    if (shareOperationLockRef.current) return;
+    setShowShareModal(false);
+    setSelectedServiceForShare(null);
+    setCaptureReady(false);
+  }, []);
+
+  const copyLink = () => withShareOperation(async () => {
+    if (!selectedServiceForShare) return;
+    const copied = await Clipboard.setStringAsync(createServiceShareLink(selectedServiceForShare));
+    if (!copied) throw new Error("Le lien n’a pas pu être copié.");
+    Alert.alert("Lien copié", "Le lien exact du service a été copié.");
+  });
 
   // ── Memoized renderItem ───────────────────────────────────────────────────
   const renderServiceItem = useCallback(
@@ -1207,16 +1624,33 @@ export default function SearchScreen() {
         duration={350}
         delay={index < 7 ? index * 60 : 0}
         useNativeDriver
+        onLayout={() => {
+          if (index !== 0 || firstVisibleServiceLogKeyRef.current === serviceRequestKey) return;
+          firstVisibleServiceLogKeyRef.current = serviceRequestKey;
+          const requestTiming = serviceRequestStartedRef.current;
+          if (__DEV__ && requestTiming?.requestKey === serviceRequestKey) {
+            const navigationStartedAt = getSearchNavigationStartedAt();
+            console.info("Marketplace first service card laid out", {
+              durationMs: Date.now() - requestTiming.startedAt,
+              navigationToFirstCardMs: navigationStartedAt === null
+                ? null
+                : Date.now() - navigationStartedAt,
+            });
+            clearSearchNavigationStartedAt();
+          }
+        }}
       >
         <ServiceCard
           service={item}
           onPress={handleGigPress}
           onShare={handleShareService}
           index={index}
+          requestKey={serviceRequestKey}
+          onImageLoad={index === 0 ? logFirstServiceImageLoad : undefined}
         />
       </Animatable.View>
     ),
-    [handleGigPress, handleShareService],
+    [handleGigPress, handleShareService, logFirstServiceImageLoad, serviceRequestKey],
   );
 
   const renderArtistItem = useCallback(
@@ -1438,6 +1872,16 @@ export default function SearchScreen() {
               data={serviceResults}
               keyExtractor={keyExtractorService}
               renderItem={renderServiceItem}
+              ListHeaderComponent={searchError ? (
+                <TouchableOpacity
+                  onPress={() => setRetryCount((count) => count + 1)}
+                  style={{ paddingVertical: 10, alignItems: "center" }}
+                >
+                  <Text style={{ color: Theme.colors.primary }}>
+                    {searchError} Tap to retry.
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
               contentContainerStyle={styles.listContent}
               showsVerticalScrollIndicator={false}
               onEndReached={loadMore}
@@ -1661,14 +2105,19 @@ export default function SearchScreen() {
         <Animatable.View
           animation="fadeIn"
           duration={250}
-          style={styles.modalBackdrop}
+          style={[
+            styles.modalBackdrop,
+            {
+              bottom: 72 + Math.max(insets.bottom, Platform.OS === "ios" ? 20 : 8),
+            },
+          ]}
         >
           <Animatable.View
             animation="slideInUp"
             duration={350}
             style={styles.shareModalContent}
           >
-            <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} bounces={false}>
+            <View>
               {/* Header */}
               <View style={styles.filterModalHandle} />
               <View style={styles.filterModalHeader}>
@@ -1688,97 +2137,102 @@ export default function SearchScreen() {
                   </View>
                   <View>
                     <Text style={styles.filterModalTitle}>Partager</Text>
-                    <Text style={styles.shareModalSubtitle}>
-                      Partagez ce service avec vos proches
+                    <Text style={styles.shareModalSubtitle} numberOfLines={1}>
+                      {selectedServiceForShare.title || "Service InEvent"}
                     </Text>
                   </View>
                 </View>
                 <TouchableOpacity
                   style={styles.modalCloseBtn}
                   onPress={closeShareModal}
+                  disabled={isSharing}
                 >
                   <FontAwesomeIcon icon={faXmark} size={18} color="#475569" />
                 </TouchableOpacity>
               </View>
 
-              {/* Share options */}
-              <Text style={styles.shareOptionsLabel}>Partager vers</Text>
-              <Text style={styles.shareModalHint}>
-                Sélectionnez un canal puis partagez ce service en un seul clic.
-              </Text>
-              <View style={styles.shareOptions}>
-                {[
-                  {
-                    label: "Facebook",
-                    icon: faFacebook,
-                    color: "#1877F2",
-                    onPress: shareToFacebook,
-                  },
-                  {
-                    label: "Instagram",
-                    icon: faInstagram,
-                    color: "#E4405F",
-                    onPress: shareToInstagram,
-                  },
-                  {
-                    label: "WhatsApp",
-                    icon: faWhatsapp,
-                    color: "#25D366",
-                    onPress: shareToWhatsApp,
-                  },
-                  {
-                    label: "Copier lien",
-                    icon: faShare,
-                    color: "#475569",
-                    onPress: copyLink,
-                  },
-                ].map((opt) => (
-                  <TouchableOpacity
-                    key={opt.label}
-                    style={styles.shareOption}
-                    onPress={opt.onPress}
-                    disabled={isGeneratingImage}
-                    activeOpacity={0.75}
+              <View style={styles.sharePreviewRow}>
+                <View
+                  style={[
+                    styles.storyPreviewOuter,
+                    shareFormat === "post" && styles.postPreviewOuter,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.storyPreviewScaled,
+                      shareFormat === "post" && styles.postPreviewScaled,
+                    ]}
                   >
-                    <View
-                      style={[
-                        styles.shareIconCircle,
-                        { backgroundColor: opt.color },
-                      ]}
-                    >
-                      <FontAwesomeIcon icon={opt.icon} size={24} color="#fff" />
-                    </View>
-                    <Text style={styles.shareOptionText}>{opt.label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-
-              {/* Story preview */}
-              <View style={styles.previewWrapper}>
-                <View style={styles.previewHeader}>
-                  <Text style={styles.shareOptionsLabel}>Aperçu story</Text>
-                  <Text style={styles.previewSubtitle} numberOfLines={2}>
-                    {selectedServiceForShare.title}
-                  </Text>
-                </View>
-                <View style={styles.storyPreviewOuter}>
-                  <View style={styles.storyPreviewScaled}>
                     <StoryImageTemplate
                       service={selectedServiceForShare}
-                      storyRef={storyTemplateRef}
+                      format={shareFormat}
                     />
                   </View>
                   {isGeneratingImage && (
                     <View style={styles.previewGenOverlay}>
-                      <ActivityIndicator size="large" color="#ffffff" />
-                      <Text style={styles.previewGenText}>
-                        Génération en cours...
-                      </Text>
+                      <ActivityIndicator size="small" color="#ffffff" />
                     </View>
                   )}
                 </View>
+
+                <View style={styles.shareControls}>
+                  <Text style={styles.shareOptionsLabel}>Format</Text>
+                  <View style={styles.shareFormatSwitch}>
+                    {(["post", "story"] as const).map((format) => (
+                      <TouchableOpacity
+                        key={format}
+                        style={[
+                          styles.shareFormatOption,
+                          shareFormat === format && styles.shareFormatOptionActive,
+                        ]}
+                        onPress={() => setShareFormat(format)}
+                        disabled={isSharing}
+                        activeOpacity={0.8}
+                      >
+                        <Text
+                          style={[
+                            styles.shareFormatText,
+                            shareFormat === format && styles.shareFormatTextActive,
+                          ]}
+                        >
+                          {format === "post" ? "Post" : "Story"}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  <Text style={styles.captureStatus}>
+                    {isGeneratingImage
+                      ? captureReady ? "Visuel prêt" : "Préparation…"
+                      : shareFormat === "post" ? "1080 × 1350 px" : "1080 × 1920 px"}
+                  </Text>
+                </View>
               </View>
-            </ScrollView>
+
+              <TouchableOpacity
+                style={[styles.primaryShareButton, isSharing && styles.shareButtonDisabled]}
+                onPress={() => runImageShare(shareFormat)}
+                disabled={isSharing}
+                activeOpacity={0.85}
+              >
+                {isSharing ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <FontAwesomeIcon icon={faShare} size={15} color="#fff" />
+                )}
+                <Text style={styles.primaryShareText}>
+                  {isGeneratingImage ? "Préparation…" : "Partager l’image"}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.copyLinkButton}
+                onPress={copyLink}
+                disabled={isSharing}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.copyLinkText}>Copier le lien du service</Text>
+              </TouchableOpacity>
+            </View>
           </Animatable.View>
         </Animatable.View>
       )}
@@ -1787,8 +2241,12 @@ export default function SearchScreen() {
       {showShareModal && selectedServiceForShare && (
         <View style={styles.offscreenCapture} pointerEvents="none">
           <StoryImageTemplate
+            key={`${selectedServiceForShare.id}:${captureInstanceKey}`}
             service={selectedServiceForShare}
-            storyRef={storyTemplateRef}
+            format={shareFormat}
+            captureRef={captureTemplateRef}
+            onAssetsReady={onCaptureAssetsReady}
+            onLayout={onCaptureLayout}
           />
         </View>
       )}
@@ -1801,7 +2259,7 @@ export default function SearchScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#f1f5f9",
+    backgroundColor: "#FFFFF0",
   },
 
   // Background decoration
@@ -1832,7 +2290,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FFFFF0",
     borderBottomWidth: 1,
     borderBottomColor: "#f1f5f9",
     zIndex: 2,
@@ -1841,7 +2299,7 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#FFFFF0",
     borderRadius: 14,
     paddingHorizontal: 14,
     height: 46,
@@ -1853,7 +2311,7 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     fontSize: 15,
-    color: "#0f172a",
+    color: "#042C57",
     backgroundColor: "transparent",
   },
   clearButton: { padding: 2 },
@@ -1861,7 +2319,7 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 14,
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#FFFFF0",
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 1,
@@ -1874,7 +2332,7 @@ const styles = StyleSheet.create({
 
   // Categories
   categoryContainer: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FFFFF0",
     paddingBottom: 10,
     zIndex: 2,
     borderBottomWidth: 1,
@@ -1890,14 +2348,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 7,
     borderRadius: 10,
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#FFFFF0",
     marginRight: 8,
     borderWidth: 1,
     borderColor: "#e2e8f0",
   },
   categoryChipActive: {
-    backgroundColor: "#0f172a",
-    borderColor: "#0f172a",
+    backgroundColor: "#042C57",
+    borderColor: "#042C57",
   },
   categoryChipText: { fontSize: 13, fontWeight: "500", color: "#64748b" },
   categoryChipTextActive: { color: "#ffffff" },
@@ -1906,7 +2364,7 @@ const styles = StyleSheet.create({
   // Tabs
   tabsContainer: {
     flexDirection: "row",
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FFFFF0",
     paddingHorizontal: 20,
     paddingVertical: 0,
     borderBottomWidth: 1,
@@ -1932,11 +2390,11 @@ const styles = StyleSheet.create({
 
   // Service Card
   serviceCard: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FFFFF0",
     borderRadius: 20,
     overflow: "hidden",
     marginBottom: 14,
-    shadowColor: "#1e293b",
+    shadowColor: "#042C57",
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.08,
     shadowRadius: 12,
@@ -1996,7 +2454,7 @@ const styles = StyleSheet.create({
   serviceTitle: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#0f172a",
+    color: "#042C57",
     marginBottom: 4,
     letterSpacing: -0.2,
   },
@@ -2034,7 +2492,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 10,
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#FFFFF0",
     justifyContent: "center",
     alignItems: "center",
     borderWidth: 1,
@@ -2060,7 +2518,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: "#f1f5f9",
+    backgroundColor: "#FFFFF0",
     justifyContent: "center",
     alignItems: "center",
     alignSelf: "center",
@@ -2069,7 +2527,7 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 17,
     fontWeight: "700",
-    color: "#1e293b",
+    color: "#042C57",
     textAlign: "center",
     marginBottom: 8,
   },
@@ -2115,7 +2573,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   filterModalContent: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FFFFF0",
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 20,
@@ -2132,31 +2590,31 @@ const styles = StyleSheet.create({
     alignItems: "center",
     marginBottom: 20,
   },
-  filterModalTitle: { fontSize: 18, fontWeight: "800", color: "#0f172a" },
+  filterModalTitle: { fontSize: 18, fontWeight: "800", color: "#042C57" },
   modalCloseBtn: {
     width: 34,
     height: 34,
     borderRadius: 17,
-    backgroundColor: "#f1f5f9",
+    backgroundColor: "#FFFFF0",
     justifyContent: "center",
     alignItems: "center",
   },
   filterLabel: {
     fontSize: 14,
     fontWeight: "600",
-    color: "#374151",
+    color: "#042C57",
     marginBottom: 10,
     marginTop: 18,
   },
   priceInputs: { flexDirection: "row", alignItems: "center", gap: 10 },
   priceInput: {
     flex: 1,
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#FFFFF0",
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 15,
-    color: "#0f172a",
+    color: "#042C57",
     borderWidth: 1,
     borderColor: "#e2e8f0",
   },
@@ -2178,19 +2636,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: "#f8fafc",
+    backgroundColor: "#FFFFF0",
     marginRight: 8,
     borderWidth: 1,
     borderColor: "#e2e8f0",
   },
   cityChipActive: {
-    backgroundColor: "#0f172a",
-    borderColor: "#0f172a",
+    backgroundColor: "#042C57",
+    borderColor: "#042C57",
   },
   cityChipText: { fontSize: 13, fontWeight: "500", color: "#64748b" },
   cityChipTextActive: { color: "#ffffff" },
   applyFilterButton: {
-    backgroundColor: "#0f172a",
+    backgroundColor: "#042C57",
     borderRadius: 14,
     paddingVertical: 16,
     alignItems: "center",
@@ -2206,13 +2664,13 @@ const styles = StyleSheet.create({
 
   // Share Modal
   shareModalContent: {
-    backgroundColor: "#ffffff",
+    backgroundColor: "#FFFFF0",
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 44,
-    maxHeight: "92%",
+    paddingTop: 12,
+    paddingBottom: 28,
+    maxHeight: "88%",
   },
   shareModalIconBg: {
     width: 40,
@@ -2224,91 +2682,79 @@ const styles = StyleSheet.create({
   },
   shareModalSubtitle: { fontSize: 12, color: "#94a3b8", marginTop: 2 },
   shareOptionsLabel: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#64748b",
-    marginBottom: 14,
-    textTransform: "uppercase",
-    letterSpacing: 1,
-  },
-  shareOptions: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    justifyContent: "space-between",
-    marginBottom: 20,
-  },
-  shareOption: {
-    alignItems: "center",
-    width: "48%",
-    marginBottom: 16,
-    borderRadius: 18,
-    paddingVertical: 10,
-    backgroundColor: "#f8fafc",
-    borderWidth: 1,
-    borderColor: "#e2e8f0",
-  },
-  shareIconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    justifyContent: "center",
-    alignItems: "center",
-    marginBottom: 8,
-  },
-  shareOptionText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: "#0f172a",
-    textAlign: "center",
-  },
-  shareModalHint: {
-    fontSize: 13,
-    color: "#64748b",
-    marginBottom: 14,
-    lineHeight: 20,
-  },
-  previewWrapper: { marginBottom: 16 },
-  previewHeader: {
-    marginBottom: 12,
-  },
-  previewSubtitle: {
-    fontSize: 16,
-    color: "#0f172a",
+    fontSize: 11,
     fontWeight: "700",
-    lineHeight: 22,
-    marginTop: 6,
+    color: "#64748b",
+    marginBottom: 8,
+    textTransform: "uppercase",
+    letterSpacing: 0.8,
   },
+  sharePreviewRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 20,
+    marginTop: 8,
+    marginBottom: 18,
+  },
+  shareControls: { minWidth: 130 },
+  shareFormatSwitch: {
+    flexDirection: "row",
+    borderRadius: 10,
+    padding: 3,
+    backgroundColor: "#f1f5f9",
+  },
+  shareFormatOption: {
+    flex: 1,
+    alignItems: "center",
+    paddingVertical: 9,
+    borderRadius: 8,
+  },
+  shareFormatOptionActive: { backgroundColor: "#ffffff", elevation: 1 },
+  shareFormatText: { fontSize: 13, fontWeight: "600", color: "#64748b" },
+  shareFormatTextActive: { color: "#042C57" },
   storyPreviewOuter: {
-    width: 180,
-    height: 320,
-    borderRadius: 16,
+    width: 140,
+    height: 249,
+    borderRadius: 12,
     overflow: "hidden",
-    alignSelf: "center",
-    backgroundColor: "#0a0f1e",
+    backgroundColor: "#042C57",
     position: "relative",
   },
   storyPreviewScaled: {
     width: 1080,
     height: 1920,
-    transform: [{ scale: 180 / 1080 }],
+    transform: [{ scale: 140 / 1080 }],
     transformOrigin: "top left",
   },
+  postPreviewOuter: { height: 175 },
+  postPreviewScaled: { height: 1350 },
+  captureStatus: { color: "#94a3b8", fontSize: 11, marginTop: 10 },
+  primaryShareButton: {
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: "#042C57",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 10,
+  },
+  shareButtonDisabled: { opacity: 0.65 },
+  primaryShareText: { color: "#ffffff", fontSize: 14, fontWeight: "700" },
+  copyLinkButton: { alignItems: "center", paddingVertical: 14 },
+  copyLinkText: { color: "#475569", fontSize: 13, fontWeight: "600" },
   previewGenOverlay: {
     position: "absolute",
     inset: 0,
     backgroundColor: "rgba(0,0,0,0.65)",
     justifyContent: "center",
     alignItems: "center",
-    gap: 10,
   },
-  previewGenText: { color: "#ffffff", fontSize: 13, fontWeight: "600" },
 
   // Offscreen capture
   offscreenCapture: {
     position: "absolute",
-    left: -9999,
+    left: -2000,
     top: 0,
-    width: 1080,
-    height: 1920,
   },
 });

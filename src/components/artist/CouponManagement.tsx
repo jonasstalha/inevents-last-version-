@@ -5,7 +5,9 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -26,9 +28,9 @@ import {
   updateCoupon,
 } from '../../firebase/couponService';
 
-const PRIMARY = '#6a0dad';
-const BG = '#f5f5f5';
-const CARD_BG = '#fff';
+const PRIMARY = '#4C4EC7';
+const BG = '#FFFFF0';
+const CARD_BG = '#FFFFF0';
 
 export default function CouponManagement() {
   const { user: authUser } = useAuth();
@@ -181,7 +183,7 @@ export default function CouponManagement() {
         </View>
         <View style={styles.cardActions}>
           <View style={styles.toggleRow}>
-            <Text style={{ fontSize: 13, color: '#333' }}>Active</Text>
+            <Text style={{ fontSize: 13, color: '#042C57' }}>Active</Text>
             <Switch
               value={item.isActive && !expired}
               disabled={expired}
@@ -210,18 +212,11 @@ export default function CouponManagement() {
 
   return (
     <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 8 }]}>
-        <Text style={styles.title}>Coupons</Text>
-        <TouchableOpacity style={styles.addBtn} onPress={() => { resetForm(); setShowModal(true); }}>
-          <Ionicons name="add" size={22} color="#fff" />
-        </TouchableOpacity>
-      </View>
-
       <FlatList
         data={coupons}
         keyExtractor={item => item.id!}
         renderItem={renderCoupon}
-        contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+        contentContainerStyle={{ padding: 16, paddingBottom: 104 + insets.bottom }}
         ListEmptyComponent={
           <View style={{ alignItems: 'center', marginTop: 60 }}>
             <Ionicons name="pricetag-outline" size={48} color="#ccc" />
@@ -230,16 +225,34 @@ export default function CouponManagement() {
         }
       />
 
+      <TouchableOpacity
+        style={[styles.addButton, { bottom: insets.bottom + (Platform.OS === 'ios' ? 94 : 82) }]}
+        onPress={() => { resetForm(); setShowModal(true); }}
+        accessibilityRole="button"
+        accessibilityLabel="Add coupon"
+        activeOpacity={0.85}
+      >
+        <Ionicons name="add" size={28} color="#fff" />
+      </TouchableOpacity>
+
       <Modal visible={showModal} transparent animationType="slide" onRequestClose={() => setShowModal(false)}>
-        <View style={styles.overlay}>
+        <KeyboardAvoidingView
+          style={styles.overlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View style={styles.modal}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Create Coupon</Text>
               <TouchableOpacity onPress={() => setShowModal(false)}>
-                <Ionicons name="close" size={22} color="#333" />
+                <Ionicons name="close" size={22} color="#042C57" />
               </TouchableOpacity>
             </View>
-            <ScrollView style={{ padding: 16 }} keyboardShouldPersistTaps="handled">
+            <ScrollView
+              style={styles.formScroll}
+              contentContainerStyle={styles.formContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
               <Text style={styles.label}>Code</Text>
               <View style={{ flexDirection: 'row', marginBottom: 12 }}>
                 <TextInput
@@ -279,43 +292,42 @@ export default function CouponManagement() {
                 </View>
               </View>
 
-              <View style={{ flexDirection: 'row', marginBottom: 12 }}>
-                <View style={{ flex: 1, marginRight: 8 }}>
-                  <Text style={styles.label}>Max Uses</Text>
-                  <TextInput
-                    style={styles.input}
-                    value={maxUses}
-                    onChangeText={setMaxUses}
-                    placeholder="Unlimited"
-                    keyboardType="number-pad"
+              <View style={styles.formField}>
+                <Text style={styles.label}>Max Uses</Text>
+                <TextInput
+                  style={styles.input}
+                  value={maxUses}
+                  onChangeText={setMaxUses}
+                  placeholder="Unlimited"
+                  keyboardType="number-pad"
+                />
+              </View>
+
+              <View style={styles.formField}>
+                <Text style={styles.label}>Expires</Text>
+                <TouchableOpacity
+                  style={[styles.input, styles.dateInput]}
+                  onPress={() => setShowExpiryPicker(true)}
+                >
+                  <Text style={expiryDateStr ? styles.dateText : styles.datePlaceholder}>
+                    {expiryDateStr || 'Select expiration date'}
+                  </Text>
+                  <Ionicons name="calendar-outline" size={18} color={PRIMARY} />
+                </TouchableOpacity>
+                {showExpiryPicker && (
+                  <DateTimePicker
+                    value={expiryDate || new Date()}
+                    mode="date"
+                    minimumDate={new Date(new Date().setHours(0, 0, 0, 0))}
+                    onChange={(_, selectedDate) => {
+                      setShowExpiryPicker(false);
+                      if (selectedDate) {
+                        setExpiryDate(selectedDate);
+                        setExpiryDateStr(selectedDate.toLocaleDateString());
+                      }
+                    }}
                   />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.label}>Expires</Text>
-                  <TouchableOpacity
-                    style={[styles.input, styles.dateInput]}
-                    onPress={() => setShowExpiryPicker(true)}
-                  >
-                    <Text style={expiryDateStr ? styles.dateText : styles.datePlaceholder}>
-                      {expiryDateStr || 'Select expiration date'}
-                    </Text>
-                    <Ionicons name="calendar-outline" size={18} color={PRIMARY} />
-                  </TouchableOpacity>
-                  {showExpiryPicker && (
-                    <DateTimePicker
-                      value={expiryDate || new Date()}
-                      mode="date"
-                      minimumDate={new Date(new Date().setHours(0, 0, 0, 0))}
-                      onChange={(_, selectedDate) => {
-                        setShowExpiryPicker(false);
-                        if (selectedDate) {
-                          setExpiryDate(selectedDate);
-                          setExpiryDateStr(selectedDate.toLocaleDateString());
-                        }
-                      }}
-                    />
-                  )}
-                </View>
+                )}
               </View>
 
               <Text style={{ fontSize: 12, fontWeight: '600', color: '#888', marginBottom: 8, marginTop: 4, textTransform: 'uppercase' }}>Apply To</Text>
@@ -335,9 +347,9 @@ export default function CouponManagement() {
               </View>
 
               {scope === 'specific' && (
-                <View style={{ maxHeight: 160, borderWidth: 1, borderColor: '#ddd', borderRadius: 10, padding: 10, marginBottom: 12, backgroundColor: '#fafafa' }}>
+                <View style={{ maxHeight: 160, borderWidth: 1, borderColor: '#ddd', borderRadius: 10, padding: 10, marginBottom: 12, backgroundColor: '#FFFFF0' }}>
                   {selectedSvcName && (
-                    <View style={{ backgroundColor: 'rgba(106,13,173,0.08)', padding: 8, borderRadius: 8, marginBottom: 8 }}>
+                    <View style={{ backgroundColor: 'rgba(76,78,199,0.08)', padding: 8, borderRadius: 8, marginBottom: 8 }}>
                       <Text style={{ fontSize: 13, color: PRIMARY, fontWeight: '500' }}>{selectedSvcName}</Text>
                     </View>
                   )}
@@ -345,7 +357,7 @@ export default function CouponManagement() {
                     {services.map(s => {
                       const sel = selectedServiceId === s.id;
                       return (
-                        <TouchableOpacity key={s.id} onPress={() => setSelectedServiceId(s.id)} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 4, backgroundColor: sel ? 'rgba(106,13,173,0.05)' : 'transparent', borderRadius: 8 }}>
+                        <TouchableOpacity key={s.id} onPress={() => setSelectedServiceId(s.id)} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 4, backgroundColor: sel ? 'rgba(76,78,199,0.05)' : 'transparent', borderRadius: 8 }}>
                           <View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: sel ? PRIMARY : '#ccc', backgroundColor: sel ? PRIMARY : '#fff', marginRight: 10, justifyContent: 'center', alignItems: 'center' }}>
                             {sel && <Ionicons name="checkmark" size={14} color="#fff" />}
                           </View>
@@ -367,7 +379,7 @@ export default function CouponManagement() {
               </View>
             </ScrollView>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -375,12 +387,24 @@ export default function CouponManagement() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: BG },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingBottom: 12, backgroundColor: CARD_BG, borderBottomWidth: 1, borderBottomColor: '#e0e0e0' },
-  title: { fontSize: 22, fontWeight: '700', color: '#1a1a2e' },
-  addBtn: { backgroundColor: PRIMARY, width: 36, height: 36, borderRadius: 18, justifyContent: 'center', alignItems: 'center' },
-  card: { backgroundColor: CARD_BG, borderRadius: 12, marginBottom: 12, padding: 16, shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
+  addButton: {
+    position: 'absolute',
+    right: 24,
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    backgroundColor: PRIMARY,
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOpacity: 0.2,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  card: { backgroundColor: CARD_BG, borderRadius: 12, marginBottom: 12, padding: 16, borderWidth: 1, borderColor: '#E1E5EA', shadowColor: '#000', shadowOpacity: 0.05, shadowRadius: 8, shadowOffset: { width: 0, height: 2 }, elevation: 2 },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 },
-  code: { fontSize: 18, fontWeight: '700', color: '#1a1a2e', letterSpacing: 1 },
+  code: { fontSize: 18, fontWeight: '700', color: '#042C57', letterSpacing: 1 },
   svcName: { fontSize: 12, color: '#888', marginTop: 2 },
   badge: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 12 },
   badgeText: { color: '#fff', fontSize: 11, fontWeight: '600' },
@@ -392,16 +416,19 @@ const styles = StyleSheet.create({
   cardActions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', borderTopWidth: 1, borderTopColor: '#f0f0f0', paddingTop: 10 },
   toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   deleteBtn: { padding: 6 },
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center' },
-  modal: { backgroundColor: '#fff', borderRadius: 16, width: '88%', maxHeight: '92%', overflow: 'hidden' },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'center', alignItems: 'center', padding: 16 },
+  modal: { backgroundColor: '#FFFFF0', borderRadius: 16, width: '100%', maxHeight: '92%', overflow: 'hidden' },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' },
-  modalTitle: { fontWeight: 'bold', fontSize: 18, color: '#1a1a2e' },
+  modalTitle: { fontWeight: 'bold', fontSize: 18, color: '#042C57' },
+  formScroll: { flexGrow: 0, flexShrink: 1 },
+  formContent: { padding: 16, paddingBottom: 28 },
+  formField: { marginBottom: 12 },
   label: { fontSize: 12, color: '#888', marginBottom: 4 },
-  input: { borderWidth: 1, borderColor: '#ddd', padding: 10, borderRadius: 10, fontSize: 14, backgroundColor: '#fafafa' },
+  input: { borderWidth: 1, borderColor: '#ddd', padding: 10, borderRadius: 10, fontSize: 14, backgroundColor: '#FFFFF0' },
   dateInput: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  dateText: { color: '#333', fontSize: 14 },
+  dateText: { color: '#042C57', fontSize: 14 },
   datePlaceholder: { color: '#999', fontSize: 14 },
   genBtn: { backgroundColor: PRIMARY, paddingHorizontal: 14, borderRadius: 10, justifyContent: 'center' },
-  scopeBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, borderWidth: 2, borderColor: '#ddd', backgroundColor: '#fafafa', alignItems: 'center' },
-  scopeBtnActive: { borderColor: PRIMARY, backgroundColor: 'rgba(106,13,173,0.06)' },
+  scopeBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, borderWidth: 2, borderColor: '#ddd', backgroundColor: '#FFFFF0', alignItems: 'center' },
+  scopeBtnActive: { borderColor: PRIMARY, backgroundColor: 'rgba(76,78,199,0.06)' },
 });

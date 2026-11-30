@@ -10,7 +10,7 @@ import { useColorScheme } from '@/hooks/useColorScheme';
 
 export default function TabLayout() {
   const colorScheme = useColorScheme();
-  const colors = Colors[colorScheme ?? 'light'];
+  const colors = Colors[colorScheme === 'dark' ? 'dark' : 'light'];
 
   return (
     <Tabs
@@ -40,14 +40,14 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Home',
-          tabBarIcon: ({ color }) => <LucideIcon name="home" size={24} color={color} />,
+          tabBarIcon: ({ focused }) => <LucideIcon name="home" size={24} color={focused ? colors.primary : colors.tabIconDefault} />,
         }}
       />
       <Tabs.Screen
         name="explore"
         options={{
           title: 'Explore',
-          tabBarIcon: ({ color }) => <LucideIcon name="compass" size={24} color={color} />,
+          tabBarIcon: ({ focused }) => <LucideIcon name="compass" size={24} color={focused ? colors.primary : colors.tabIconDefault} />,
         }}
       />
     </Tabs>

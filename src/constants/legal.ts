@@ -3,6 +3,8 @@ export interface LegalSection {
   content: string;
 }
 
+export const LEGAL_DOCUMENT_VERSION = '1.0';
+
 export const privacyPolicySections: LegalSection[] = [
   {
     title: 'Privacy Policy – inEvent Website & Application',

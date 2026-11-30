@@ -116,7 +116,7 @@ const SettingsPage = () => {
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>Profile Settings</Text>
         <TouchableOpacity style={styles.settingItem} onPress={handleEditProfile}>
-          <Ionicons name="person" size={24} color="#6a0dad" />
+          <Ionicons name="person" size={24} color="#4C4EC7" />
           <View style={styles.settingInfo}>
             <Text style={styles.settingLabel}>Edit Profile</Text>
             <Text style={styles.settingDescription}>Update your profile information</Text>
@@ -124,7 +124,7 @@ const SettingsPage = () => {
           <Ionicons name="chevron-forward" size={24} color="#666" />
         </TouchableOpacity>
         <TouchableOpacity style={styles.settingItem} onPress={handleNotifications}>
-          <Ionicons name="notifications" size={24} color="#6a0dad" />
+          <Ionicons name="notifications" size={24} color="#4C4EC7" />
           <View style={styles.settingInfo}>
             <Text style={styles.settingLabel}>Notifications</Text>
             <Text style={styles.settingDescription}>
@@ -139,7 +139,7 @@ const SettingsPage = () => {
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>Account Settings</Text>
         <TouchableOpacity style={styles.settingItem} onPress={handlePaymentMethods}>
-          <Ionicons name="card" size={24} color="#6a0dad" />
+          <Ionicons name="card" size={24} color="#4C4EC7" />
           <View style={styles.settingInfo}>
             <Text style={styles.settingLabel}>Payment Methods</Text>
             <Text style={styles.settingDescription}>
@@ -154,7 +154,7 @@ const SettingsPage = () => {
       <View style={styles.sectionCard}>
         <Text style={styles.sectionTitle}>App Settings</Text>
         <TouchableOpacity style={styles.settingItem} onPress={handleLanguage}>
-          <Ionicons name="language" size={24} color="#6a0dad" />
+          <Ionicons name="language" size={24} color="#4C4EC7" />
           <View style={styles.settingInfo}>
             <Text style={styles.settingLabel}>Language</Text>
             <Text style={styles.settingDescription}>Coming Soon</Text>
@@ -200,7 +200,7 @@ const SettingsPage = () => {
               },
             ]}
           >
-            <LinearGradient colors={['#667eea', '#764ba2']} style={styles.modalHeader}>
+            <LinearGradient colors={['#4C4EC7', '#4C4EC7']} style={styles.modalHeader}>
               <Ionicons name="language" size={48} color="#ffffff" />
               <Text style={styles.modalTitle}>Language Settings</Text>
               <Text style={styles.modalSubtitle}>Coming Soon</Text>
@@ -212,15 +212,15 @@ const SettingsPage = () => {
               </Text>
               <View style={styles.featureGrid}>
                 <View style={styles.featureCard}>
-                  <Ionicons name="globe" size={24} color="#667eea" />
+                  <Ionicons name="globe" size={24} color="#4C4EC7" />
                   <Text style={styles.featureTitle}>Multi-Language</Text>
                 </View>
                 <View style={styles.featureCard}>
-                  <Ionicons name="flash" size={24} color="#f093fb" />
+                  <Ionicons name="flash" size={24} color="#4C4EC7" />
                   <Text style={styles.featureTitle}>Real-Time Switch</Text>
                 </View>
                 <View style={styles.featureCard}>
-                  <Ionicons name="location" size={24} color="#4facfe" />
+                  <Ionicons name="location" size={24} color="#4C4EC7" />
                   <Text style={styles.featureTitle}>Auto Detection</Text>
                 </View>
                 <View style={styles.featureCard}>
@@ -231,7 +231,7 @@ const SettingsPage = () => {
             </View>
 
             <TouchableOpacity style={styles.modalCloseButton} onPress={hideComingSoonModal}>
-              <LinearGradient colors={['#667eea', '#764ba2']} style={styles.modalCloseGradient}>
+              <LinearGradient colors={['#4C4EC7', '#4C4EC7']} style={styles.modalCloseGradient}>
                 <Text style={styles.modalCloseText}>Got it!</Text>
               </LinearGradient>
             </TouchableOpacity>
@@ -245,10 +245,10 @@ const SettingsPage = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
   },
   sectionCard: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     margin: 16,
     padding: 16,
     borderRadius: 12,
@@ -261,7 +261,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 16,
   },
   settingItem: {
@@ -277,7 +277,7 @@ const styles = StyleSheet.create({
   },
   settingLabel: {
     fontSize: 16,
-    color: '#333',
+    color: '#042C57',
     marginBottom: 4,
   },
   settingDescription: {
@@ -285,7 +285,7 @@ const styles = StyleSheet.create({
     color: '#666',
   },
   comingSoonBadge: {
-    backgroundColor: '#667eea',
+    backgroundColor: '#4C4EC7',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 12,
@@ -318,7 +318,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   modalContent: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 24,
     width: '100%',
     maxWidth: 400,
@@ -365,7 +365,7 @@ const styles = StyleSheet.create({
   },
   featureCard: {
     width: '47%',
-    backgroundColor: '#f7fafc',
+    backgroundColor: '#FFFFF0',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
@@ -374,7 +374,7 @@ const styles = StyleSheet.create({
   featureTitle: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#2d3748',
+    color: '#042C57',
     textAlign: 'center',
   },
   modalCloseButton: {

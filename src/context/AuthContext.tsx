@@ -1,4 +1,5 @@
-import { registerPushTokenForUser } from '@/src/services/pushNotifications';
+import { registerPushTokenForUser, unregisterPushTokenForUser } from '@/src/services/pushNotifications';
+import { canLoadExpoNotifications } from '@/src/services/notificationAvailability';
 import Constants from 'expo-constants';
 import {
     createUserWithEmailAndPassword,
@@ -11,8 +12,10 @@ import {
     signOut
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 import { auth, db } from '../firebase/firebaseConfig';
+import { createLegalConsentRecord, type LegalConsentSelection } from '../firebase/legalConsent';
 
 const cloudFunctionBaseUrl = Constants.expoConfig?.extra?.cloudFunctionBaseUrl as string;
 
@@ -44,6 +47,7 @@ interface AuthContextType {
     phoneNumber: string,
     isPhoneVerified: boolean,
     role: 'client' | 'artist' | 'admin',
+    legalConsent: LegalConsentSelection,
     artistDetails?: {
       storeName?: string;
       storeBio?: string;
@@ -161,13 +165,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     if (!user?.uid) return;
-    registerPushTokenForUser(user.uid).catch((error) => {
-      console.warn('Push token registration failed:', error);
+
+    let active = true;
+    let tokenSubscription: { remove: () => void } | undefined;
+    const registerToken = () => {
+      registerPushTokenForUser(user.uid).catch((error) => {
+        console.warn('Push token registration failed:', error);
+      });
+    };
+
+    registerToken();
+    if (canLoadExpoNotifications()) {
+      import('expo-notifications')
+        .then((Notifications) => {
+          if (active) {
+            tokenSubscription = Notifications.addPushTokenListener(() => registerToken());
+          }
+        })
+        .catch((error) => {
+          console.warn('Push token refresh listener is unavailable:', error);
+        });
+    }
+
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') registerToken();
     });
+
+    return () => {
+      active = false;
+      tokenSubscription?.remove();
+      subscription.remove();
+    };
   }, [user?.uid]);
 
   const login = async (email: string, password: string): Promise<User | null> => {
+    const previousUser = auth.currentUser;
+    const shouldRestorePreviousToken = Boolean(
+      previousUser &&
+      previousUser.email?.toLowerCase() !== email.trim().toLowerCase(),
+    );
     try {
+      if (previousUser && shouldRestorePreviousToken) {
+        await unregisterPushTokenForUser(previousUser.uid);
+      }
       const userCredential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
       await reload(userCredential.user);
       const firebaseUser = auth.currentUser || userCredential.user;
@@ -198,6 +238,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(fallbackUser);
       return fallbackUser;
     } catch (error) {
+      if (previousUser && shouldRestorePreviousToken && auth.currentUser?.uid === previousUser.uid) {
+        try {
+          await registerPushTokenForUser(previousUser.uid);
+        } catch (restoreError) {
+          console.error('Failed to restore push registration after account switch failed:', restoreError);
+        }
+      }
       console.error('Login error:', error);
       throw error;
     }
@@ -214,6 +261,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     phoneNumber: string,
     isPhoneVerified: boolean,
     role: 'client' | 'artist' | 'admin',
+    legalConsent: LegalConsentSelection,
     artistDetails?: {
       storeName?: string;
       storeBio?: string;
@@ -222,6 +270,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   ) => {
     try {
+      const legalConsentRecord = createLegalConsentRecord(legalConsent);
+
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       const firebaseUser = userCredential.user;
 
@@ -242,8 +292,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } : {}),
       };
 
-      await setDoc(doc(db, 'users', firebaseUser.uid), userData);
-      await sendCustomVerificationEmail(firebaseUser);
+      await setDoc(doc(db, 'users', firebaseUser.uid), {
+        ...userData,
+        legalConsent: legalConsentRecord,
+      });
+      if (role !== 'admin') {
+        await sendCustomVerificationEmail(firebaseUser);
+      }
       setUser(userData);
     } catch (error) {
       console.error('Registration error:', error);
@@ -253,6 +308,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     try {
+      const currentUser = auth.currentUser;
+      if (currentUser) {
+        await unregisterPushTokenForUser(currentUser.uid);
+      }
       await signOut(auth);
       setUser(null);
     } catch (error) {
@@ -305,7 +364,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   };
 
-  const refreshUser = async () => {
+  const refreshUser = useCallback(async () => {
     try {
       const firebaseUser = auth.currentUser;
       if (!firebaseUser) return null;
@@ -328,7 +387,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error('Error refreshing user:', error);
       return null;
     }
-  };
+  }, []);
 
   const resendVerificationEmail = async () => {
     const firebaseUser = auth.currentUser;

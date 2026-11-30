@@ -16,6 +16,7 @@ export interface Artist extends User {
   storeId: string;
   storeName?: string;
   rating: number;
+  ratingCount?: number;
   categories: string[];
   location: string;
   featured: boolean;
@@ -41,7 +42,9 @@ export interface Gig {
   description: string;
   basePrice: number;
   images: string[];
+  thumbnails?: Array<string | null>;
   video?: string;
+  videos?: string[];
   category: string;
   options: GigOption[];
   extras?: GigOption[];

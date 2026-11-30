@@ -1,11 +1,12 @@
 import { Slot, useRouter, useSegments } from 'expo-router';
-import { getAuth, signOut } from 'firebase/auth';
-import { Briefcase, CreditCard, LayoutDashboard, LogOut, Ticket, Users } from 'lucide-react-native';
-import { useEffect } from 'react';
+import { Bell, Briefcase, CreditCard, LayoutDashboard, LogOut, Ticket, Users } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
 import { Alert, BackHandler, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { Theme } from '../../src/constants/theme';
 import { useAuth } from '../../src/context/AuthContext';
+import { db } from '../../src/firebase/firebaseConfig';
 
 const navItems = [
   { label: 'Dashboard', route: '/(admin)/dashboard', icon: LayoutDashboard },
@@ -13,7 +14,7 @@ const navItems = [
   { label: 'Services', route: '/(admin)/services', icon: Briefcase },
   { label: 'Financial', route: '/(admin)/financial', icon: CreditCard },
   { label: 'Coupons', route: '/(admin)/coupons', icon: Ticket },
-];
+] as const;
 
 const pageTitleMap: Record<string, string> = {
   dashboard: 'Dashboard',
@@ -21,21 +22,41 @@ const pageTitleMap: Record<string, string> = {
   services: 'Services',
   financial: 'Financial',
   coupons: 'Coupons',
+  notifications: 'Notifications',
 };
 
 export default function AdminLayout() {
   const router = useRouter();
-  const { user, loading } = useAuth();
+  const { user, loading, logout } = useAuth();
   const segments = useSegments();
   const currentRoute = segments[segments.length - 1] || 'dashboard';
   const pageTitle = pageTitleMap[currentRoute] || 'Admin';
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
 
   useEffect(() => {
     if (loading) return;
     if (!user) router.replace('/auth');
     else if (!user.isEmailVerified && user.role !== 'admin') router.replace('/email-verification');
-    else if (user.role !== 'admin') router.replace(user.role === 'artist' ? '/(artist)' : '/(client)');
+    else if (user.role !== 'admin') router.replace(user.role === 'artist' ? '/(artist)' : '/(client)/(tabs)/home');
   }, [loading, user, router]);
+
+  useEffect(() => {
+    if (!user?.uid || user.role !== 'admin') {
+      setUnreadNotificationCount(0);
+      return;
+    }
+    const notifications = query(
+      collection(db, 'users', user.uid, 'notifications'),
+      where('isRead', '==', false),
+      orderBy('createdAt', 'desc'),
+      limit(50),
+    );
+    return onSnapshot(notifications, (snapshot) => {
+      setUnreadNotificationCount(snapshot.size);
+    }, (error) => {
+      console.warn('Failed to load admin unread notification count:', error);
+    });
+  }, [user?.role, user?.uid]);
 
   useEffect(() => {
     const onBackPress = () => {
@@ -59,12 +80,31 @@ export default function AdminLayout() {
               <Text style={styles.headerBadgeText}>ADMIN</Text>
             </View>
             <TouchableOpacity
+              onPress={() => router.push('/(admin)/notifications')}
+              style={styles.notificationButton}
+              accessibilityRole="button"
+              accessibilityLabel="Admin notifications"
+            >
+              <Bell size={19} color="#042C57" />
+              {unreadNotificationCount > 0 && (
+                <View style={styles.notificationBadge}>
+                  <Text style={styles.notificationBadgeText}>
+                    {unreadNotificationCount > 9 ? '9+' : unreadNotificationCount}
+                  </Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
               onPress={() => {
                 Alert.alert('Logout', 'Are you sure you want to logout?', [
                   { text: 'Cancel', style: 'cancel' },
                   { text: 'Logout', style: 'destructive', onPress: () => {
-                    signOut(getAuth());
-                    router.replace('/auth');
+                    void logout()
+                      .then(() => router.replace('/auth'))
+                      .catch((error) => {
+                        console.error('Admin logout failed:', error);
+                        Alert.alert('Logout failed', 'Please try again.');
+                      });
                   }},
                 ]);
               }}
@@ -91,7 +131,7 @@ export default function AdminLayout() {
                 activeOpacity={0.7}
               >
                 <View style={[styles.navIconWrap, isActive && styles.navIconWrapActive]}>
-                  <Icon size={20} color={isActive ? '#fff' : '#999'} strokeWidth={isActive ? 2.5 : 1.8} />
+                  <Icon size={20} color={isActive ? '#FFFFF0' : '#042C57'} strokeWidth={isActive ? 2.5 : 1.8} />
                 </View>
                 <Text style={[styles.navLabel, isActive && styles.navLabelActive]}>{item.label}</Text>
               </TouchableOpacity>
@@ -109,7 +149,7 @@ const styles = StyleSheet.create({
     backgroundColor: Theme.colors.background,
   },
   headerSafe: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderBottomWidth: 1,
     borderBottomColor: '#f0f0f0',
   },
@@ -143,6 +183,27 @@ const styles = StyleSheet.create({
     fontFamily: Theme.typography.fontFamily.bold,
     letterSpacing: 1,
   },
+  notificationButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#f1f3fb',
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#e53e3e',
+  },
+  notificationBadgeText: { color: '#fff', fontSize: 9, fontWeight: '700' },
   logoutButton: {
     width: 36,
     height: 36,
@@ -155,13 +216,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   bottomNavSafe: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
   },
   bottomNav: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderTopWidth: 1,
-    borderTopColor: '#f0f0f0',
+    borderTopColor: '#E1E5EA',
     paddingTop: 6,
     paddingBottom: Platform.OS === 'ios' ? 2 : 6,
   },
@@ -183,11 +244,11 @@ const styles = StyleSheet.create({
   },
   navLabel: {
     fontSize: 11,
-    color: '#999',
+    color: '#042C57',
     marginTop: 2,
     fontFamily: Theme.typography.fontFamily.medium,
   },
   navLabelActive: {
-    color: Theme.colors.primary,
+    color: Theme.colors.success,
   },
 });

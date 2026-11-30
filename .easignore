@@ -1,0 +1,22 @@
+node_modules/
+.git/
+.expo/
+.firebase/
+dist/
+web-build/
+**/.env*
+!**/.env.example
+**/client_secret_*.json
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.pem
+**/*.push-backup
+tsc-results.txt
+
+# Generated Android build files
+android/app/build/
+android/build/
+android/.gradle/

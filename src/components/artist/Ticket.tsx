@@ -206,6 +206,12 @@ export default function Ticket() {
     const tryPrefill = async () => {
       const serviceId = params?.serviceId as string | undefined;
       const editMode = String(params?.editMode || '') === 'true';
+      if (String(params?.createService || '') === 'true' && !(serviceId && editMode)) {
+        setActiveTab('createService');
+      }
+      if (serviceId && editMode && !user?.uid) {
+        return;
+      }
       if (!serviceId || !editMode || serviceId === loadedServiceId) {
         return;
       }
@@ -251,7 +257,7 @@ export default function Ticket() {
     };
 
     tryPrefill();
-  }, [params, loadedServiceId]);
+  }, [params, loadedServiceId, user?.uid]);
 
   // --- IMAGE PICKER ---
   const pickImage = async (forService = false) => {
@@ -264,6 +270,7 @@ export default function Ticket() {
       return;
     }
     
+    console.info('[native-diag] artist-ticket:image-picker:start');
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsEditing: !forService,
@@ -272,6 +279,7 @@ export default function Ticket() {
       allowsMultipleSelection: forService,
       selectionLimit: forService ? remainingSlots : 1,
     });
+    console.info('[native-diag] artist-ticket:image-picker:complete', { canceled: result.canceled });
     if (!result.canceled && result.assets && result.assets.length > 0) {
       if (forService) {
         const newImages = [...serviceImages, ...result.assets.map(a => a.uri)].slice(0, maxImages);
@@ -292,6 +300,7 @@ export default function Ticket() {
       return;
     }
     
+    console.info('[native-diag] artist-ticket:video-picker:start');
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['videos'],
       allowsEditing: true,
@@ -299,6 +308,7 @@ export default function Ticket() {
       videoExportPreset: ImagePicker.VideoExportPreset.H264_960x540,
       videoMaxDuration: 60,
     });
+    console.info('[native-diag] artist-ticket:video-picker:complete', { canceled: result.canceled });
     if (!result.canceled && result.assets && result.assets.length > 0) {
       const newVideos = [...serviceVideos, result.assets[0].uri].slice(0, maxVideos);
       setServiceVideos(newVideos);
@@ -323,13 +333,20 @@ export default function Ticket() {
 
     setLoadingLocation(true);
     try {
+      console.info('[native-diag] artist-ticket:location-permission:start');
       const { status } = await Location.requestForegroundPermissionsAsync();
+      console.info('[native-diag] artist-ticket:location-permission:complete', { granted: status === 'granted' });
       if (status !== 'granted') {
         Alert.alert('Permission denied', 'Location permission is required.');
         return;
       }
 
-      const lastKnown = await Location.getLastKnownPositionAsync({}).catch(() => null);
+      console.info('[native-diag] artist-ticket:last-known-location:start');
+      const lastKnown = await Location.getLastKnownPositionAsync({}).catch((error) => {
+        console.warn('[native-diag] artist-ticket:last-known-location:failed', error);
+        return null;
+      });
+      console.info('[native-diag] artist-ticket:last-known-location:complete', { found: Boolean(lastKnown?.coords) });
       if (lastKnown?.coords) {
         openModalWithCoords({
           latitude: lastKnown.coords.latitude,
@@ -338,11 +355,16 @@ export default function Ticket() {
         return;
       }
 
+      console.info('[native-diag] artist-ticket:current-location:start');
       const currentLocation = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
         // Runtime supports timeout on native even when typings may lag.
         timeout: 8000 as never,
-      } as Location.LocationOptions).catch(() => null);
+      } as Location.LocationOptions).catch((error) => {
+        console.warn('[native-diag] artist-ticket:current-location:failed', error);
+        return null;
+      });
+      console.info('[native-diag] artist-ticket:current-location:complete', { found: Boolean(currentLocation?.coords) });
 
       if (currentLocation?.coords) {
         openModalWithCoords({
@@ -722,20 +744,18 @@ export default function Ticket() {
   const renderHeader = () => (
     <View style={styles.header}>
       <LinearGradient
-        colors={['#667eea', '#764ba2']}
+        colors={['#4C4EC7', '#4C4EC7']}
         style={styles.headerGradient}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
       >
         <View style={styles.headerContent}>
           <Text style={styles.headerTitle}>
-            {activeTab === 'createTicket' ? 'Create Ticket' : 'Create Service'}
+            {activeTab === 'createTicket' ? '' : ''}
           </Text>
-          <Text style={styles.headerSubtitle}>
-            {activeTab === 'createTicket'
-              ? 'Create and manage your event tickets'
-              : 'Create and manage your artist services'}
-          </Text>
+          {activeTab === 'createTicket' && (
+            <Text style={styles.headerSubtitle}></Text>
+          )}
         </View>
       </LinearGradient>
     </View>
@@ -750,7 +770,7 @@ export default function Ticket() {
         <Ionicons 
           name="add-circle" 
           size={20} 
-          color={activeTab === 'createTicket' ? '#667eea' : '#8e8e93'} 
+          color={activeTab === 'createTicket' ? '#4C4EC7' : '#8e8e93'}
         />
         <Text style={[styles.tabText, activeTab === 'createTicket' && styles.activeTabText]}>
           Create Ticket
@@ -763,7 +783,7 @@ export default function Ticket() {
         <Ionicons 
           name="construct-outline" 
           size={20} 
-          color={activeTab === 'createService' ? '#667eea' : '#8e8e93'} 
+          color={activeTab === 'createService' ? '#4C4EC7' : '#8e8e93'}
         />
         <Text style={[styles.tabText, activeTab === 'createService' && styles.activeTabText]}>
           Create Service
@@ -780,7 +800,7 @@ export default function Ticket() {
         <Text style={styles.formTitle}>{isEditMode ? 'Update Service' : 'Create New Service'}</Text>
         {serviceLoading && (
           <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 8 }}>
-            <ActivityIndicator size="small" color="#667eea" />
+            <ActivityIndicator size="small" color="#4C4EC7" />
             <Text style={{ marginLeft: 8, color: '#666' }}>Loading service details…</Text>
           </View>
         )}
@@ -788,7 +808,7 @@ export default function Ticket() {
         <View style={styles.inputGroup}>
           <Text style={styles.inputLabel}>Service Title *</Text>
           <View style={styles.inputContainer}>
-            <Ionicons name="construct-outline" size={20} color="#667eea" style={styles.inputIcon} />
+            <Ionicons name="construct-outline" size={20} color="#4C4EC7" style={styles.inputIcon} />
             <TextInput
               style={styles.textInput}
               placeholder="Enter service title"
@@ -806,7 +826,7 @@ export default function Ticket() {
           <Text style={styles.inputLabel}>Location *</Text>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
             <TextInput
-              style={[styles.textInput, { flex: 1, backgroundColor: '#f8fafc', borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0', paddingHorizontal: 16, paddingVertical: 12, fontSize: 16 }]}
+              style={[styles.textInput, { flex: 1, backgroundColor: '#FFFFF0', borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0', paddingHorizontal: 16, paddingVertical: 12, fontSize: 16 }]}
               placeholder="Enter city name"
               placeholderTextColor="#a1a1aa"
               value={serviceForm.locationName}
@@ -815,7 +835,7 @@ export default function Ticket() {
               autoCorrect={false}
             />
             <TouchableOpacity 
-              style={{ backgroundColor: '#667eea', borderRadius: 12, padding: 14, alignItems: 'center', justifyContent: 'center' }} 
+              style={{ backgroundColor: '#4C4EC7', borderRadius: 12, padding: 14, alignItems: 'center', justifyContent: 'center' }}
               onPress={pickLocation}
               disabled={loadingLocation}
             >
@@ -835,7 +855,7 @@ export default function Ticket() {
             style={[styles.dropdownButtonCompact, { justifyContent: 'space-between' }]}
             onPress={() => setShowRegionModal(true)}
           >
-            <Text style={serviceForm.region ? { color: '#111' } : { color: '#777' }}>
+            <Text style={serviceForm.region ? { color: '#042C57' } : { color: '#777' }}>
               {serviceForm.region || 'Select a region'}
             </Text>
             <Ionicons name="chevron-down" size={18} color="#777" />
@@ -854,7 +874,7 @@ export default function Ticket() {
               setShowCityModal(true);
             }}
           >
-            <Text style={serviceForm.locationName ? { color: '#111' } : { color: '#777' }}>
+            <Text style={serviceForm.locationName ? { color: '#042C57' } : { color: '#777' }}>
               {serviceForm.locationName || 'Select a city'}
             </Text>
             <Ionicons name="chevron-down" size={18} color="#777" />
@@ -894,7 +914,7 @@ export default function Ticket() {
         <View style={styles.inputGroup}>
           <Text style={styles.inputLabel}>Category *</Text>
           {categoriesLoading ? (
-            <ActivityIndicator size="small" color="#667eea" />
+            <ActivityIndicator size="small" color="#4C4EC7" />
           ) : categoriesError ? (
             <Text style={{ color: '#ef4444' }}>{categoriesError}</Text>
           ) : (
@@ -908,13 +928,13 @@ export default function Ticket() {
                 <TouchableOpacity
                   key={cat.id}
                   style={{
-                    backgroundColor: serviceForm.category === cat.id ? '#667eea' : '#f8fafc',
+                    backgroundColor: serviceForm.category === cat.id ? '#4C4EC7' : '#f8fafc',
                     borderRadius: 8,
                     paddingHorizontal: 14,
                     paddingVertical: 10,
                     marginRight: 8,
                     borderWidth: 1,
-                    borderColor: serviceForm.category === cat.id ? '#667eea' : '#e2e8f0',
+                    borderColor: serviceForm.category === cat.id ? '#4C4EC7' : '#e2e8f0',
                   }}
                   onPress={() => handleCategorySelect(cat.id)}
                 >
@@ -961,8 +981,8 @@ export default function Ticket() {
               </View>
             ))}
             {serviceImages.length < 4 && (
-              <TouchableOpacity style={[styles.uploadContainer, { width: 60, height: 60, backgroundColor: '#f8fafc', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e2e8f0' }]} onPress={() => pickImage(true)}>
-                <Ionicons name="add" size={28} color="#667eea" />
+              <TouchableOpacity style={[styles.uploadContainer, { width: 60, height: 60, backgroundColor: '#FFFFF0', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e2e8f0' }]} onPress={() => pickImage(true)}>
+                <Ionicons name="add" size={28} color="#4C4EC7" />
               </TouchableOpacity>
             )}
           </ScrollView>
@@ -973,8 +993,8 @@ export default function Ticket() {
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexDirection: 'row' }}>
             {serviceVideos.map((vid, idx) => (
               <View key={idx} style={{ position: 'relative', marginRight: 8 }}>
-                <View style={{ width: 60, height: 60, borderRadius: 8, backgroundColor: '#f8fafc', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e2e8f0' }}>
-                  <Ionicons name="videocam" size={24} color="#667eea" />
+                <View style={{ width: 60, height: 60, borderRadius: 8, backgroundColor: '#FFFFF0', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e2e8f0' }}>
+                  <Ionicons name="videocam" size={24} color="#4C4EC7" />
                 </View>
                 <TouchableOpacity 
                   style={{ position: 'absolute', top: '50%', left: '50%', marginTop: -12, marginLeft: -12, backgroundColor: '#ff3b30', borderRadius: 12, width: 24, height: 24, alignItems: 'center', justifyContent: 'center' }}
@@ -989,8 +1009,8 @@ export default function Ticket() {
               </View>
             ))}
             {serviceVideos.length < 1 && (
-              <TouchableOpacity style={[styles.uploadContainer, { width: 60, height: 60, backgroundColor: '#f8fafc', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e2e8f0' }]} onPress={pickVideo}>
-                <Ionicons name="add" size={28} color="#667eea" />
+              <TouchableOpacity style={[styles.uploadContainer, { width: 60, height: 60, backgroundColor: '#FFFFF0', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#e2e8f0' }]} onPress={pickVideo}>
+                <Ionicons name="add" size={28} color="#4C4EC7" />
               </TouchableOpacity>
             )}
           </ScrollView>
@@ -1032,8 +1052,8 @@ export default function Ticket() {
             </View>
           ))}
           <TouchableOpacity onPress={addServiceItem} style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center' }}>
-            <Ionicons name="add-circle" size={20} color="#667eea" />
-            <Text style={{ color: '#667eea', marginLeft: 4 }}>Add Item</Text>
+            <Ionicons name="add-circle" size={20} color="#4C4EC7" />
+            <Text style={{ color: '#4C4EC7', marginLeft: 4 }}>Add Item</Text>
           </TouchableOpacity>
         </View>
 
@@ -1074,8 +1094,8 @@ export default function Ticket() {
             </View>
           ))}
           <TouchableOpacity onPress={addExtraServiceItem} style={{ marginTop: 8, flexDirection: 'row', alignItems: 'center' }}>
-            <Ionicons name="add-circle" size={20} color="#667eea" />
-            <Text style={{ color: '#667eea', marginLeft: 4 }}>Add Extra Service</Text>
+            <Ionicons name="add-circle" size={20} color="#4C4EC7" />
+            <Text style={{ color: '#4C4EC7', marginLeft: 4 }}>Add Extra Service</Text>
           </TouchableOpacity>
         </View>
         
@@ -1091,7 +1111,7 @@ export default function Ticket() {
           disabled={serviceSubmitting}
         >
           <LinearGradient
-            colors={serviceSubmitting ? ['#a1a1aa', '#a1a1aa'] : ['#667eea', '#764ba2']}
+            colors={serviceSubmitting ? ['#a1a1aa', '#a1a1aa'] : ['#4C4EC7', '#4C4EC7']}
             style={styles.submitButtonGradient}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
@@ -1116,7 +1136,7 @@ export default function Ticket() {
         <Text style={styles.formTitle}>Create New Ticket</Text>
         {/* Coming Soon Message */}
         <View style={styles.comingSoonContainer}>
-          <Ionicons name="construct-outline" size={64} color="#667eea" />
+          <Ionicons name="construct-outline" size={64} color="#4C4EC7" />
           <Text style={styles.comingSoonTitle}>Coming Soon!</Text>
           <Text style={styles.comingSoonText}>Ticket creation is currently under development. This feature will be available soon!</Text>
         </View>
@@ -1125,7 +1145,7 @@ export default function Ticket() {
         <View style={styles.inputGroup}>
           <Text style={styles.inputLabel}>Ticket Title *</Text>
           <View style={styles.inputContainer}>
-            <Ionicons name="ticket-outline" size={20} color="#667eea" style={styles.inputIcon} />
+            <Ionicons name="ticket-outline" size={20} color="#4C4EC7" style={styles.inputIcon} />
             <TextInput
               style={styles.textInput}
               placeholder="Enter ticket title"
@@ -1139,7 +1159,7 @@ export default function Ticket() {
         <View style={styles.inputGroup}>
           <Text style={styles.inputLabel}>Base Price (MAD) *</Text>
           <View style={styles.inputContainer}>
-            <Ionicons name="cash-outline" size={20} color="#667eea" style={styles.inputIcon} />
+            <Ionicons name="cash-outline" size={20} color="#4C4EC7" style={styles.inputIcon} />
             <TextInput
               style={styles.textInput}
               placeholder="0"
@@ -1154,7 +1174,7 @@ export default function Ticket() {
         <View style={styles.inputGroup}>
           <Text style={styles.inputLabel}>Event Location *</Text>
           <View style={styles.inputContainer}>
-            <Ionicons name="location-outline" size={20} color="#667eea" style={styles.inputIcon} />
+            <Ionicons name="location-outline" size={20} color="#4C4EC7" style={styles.inputIcon} />
             <TextInput
               style={styles.textInput}
               placeholder="Enter event location"
@@ -1168,9 +1188,9 @@ export default function Ticket() {
         <View style={styles.inputGroup}>
           <Text style={styles.inputLabel}>Category *</Text>
           <View style={styles.inputContainer}>
-            <Ionicons name="pricetags-outline" size={20} color="#667eea" style={styles.inputIcon} />
+            <Ionicons name="pricetags-outline" size={20} color="#4C4EC7" style={styles.inputIcon} />
             {categoriesLoading ? (
-              <ActivityIndicator size="small" color="#667eea" />
+              <ActivityIndicator size="small" color="#4C4EC7" />
             ) : categoriesError ? (
               <Text style={{ color: '#ef4444' }}>{categoriesError}</Text>
             ) : (
@@ -1179,7 +1199,7 @@ export default function Ticket() {
                   <TouchableOpacity
                     key={cat.id}
                     style={{
-                      backgroundColor: form.category === cat.id ? '#667eea' : '#f8fafc',
+                      backgroundColor: form.category === cat.id ? '#4C4EC7' : '#f8fafc',
                       borderRadius: 8,
                       paddingHorizontal: 12,
                       paddingVertical: 6,
@@ -1223,7 +1243,7 @@ export default function Ticket() {
               </View>
             ) : (
               <View style={styles.uploadPlaceholder}>
-                <Ionicons name="image-outline" size={32} color="#667eea" />
+                <Ionicons name="image-outline" size={32} color="#4C4EC7" />
                 <Text style={styles.uploadText}>Upload Event Flyer</Text>
                 <Text style={styles.uploadSubtext}>Tap to select image</Text>
               </View>
@@ -1268,7 +1288,7 @@ export default function Ticket() {
           disabled={submitting}
         >
           <LinearGradient
-            colors={submitting ? ['#a1a1aa', '#a1a1aa'] : ['#667eea', '#764ba2']}
+            colors={submitting ? ['#a1a1aa', '#a1a1aa'] : ['#4C4EC7', '#4C4EC7']}
             style={styles.submitButtonGradient}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
@@ -1290,7 +1310,7 @@ export default function Ticket() {
 
   return (
     <>
-      <StatusBar barStyle="dark-content" backgroundColor="#f8fafc" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1313,7 +1333,7 @@ export default function Ticket() {
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Select Location</Text>
               <TouchableOpacity onPress={() => setLocationModalVisible(false)}>
-                <Ionicons name="close" size={24} color="#333" />
+                <Ionicons name="close" size={24} color="#042C57" />
               </TouchableOpacity>
             </View>
             
@@ -1341,7 +1361,7 @@ export default function Ticket() {
                     >
                       <View style={styles.markerContainer}>
                         <View style={styles.markerPin}>
-                          <Ionicons name="location" size={24} color="#667eea" />
+                          <Ionicons name="location" size={24} color="#4C4EC7" />
                         </View>
                         <View style={styles.markerShadow} />
                       </View>
@@ -1351,7 +1371,7 @@ export default function Ticket() {
                     <Circle
                       center={pickedLocation}
                       radius={serviceRadius * 1000}
-                      strokeColor="#667eea"
+                      strokeColor="#4C4EC7"
                       fillColor="rgba(102, 126, 234, 0.1)"
                       strokeWidth={2}
                     />
@@ -1392,24 +1412,24 @@ export default function Ticket() {
                     }
                   }}
                 >
-                  <Ionicons name="locate" size={24} color="#667eea" />
+                  <Ionicons name="locate" size={24} color="#4C4EC7" />
                 </TouchableOpacity>
 
 
               </View>
             ) : mapRegion ? (
-              <View style={[styles.map, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#f8fafc', padding: 20 }]}>
-                <Ionicons name="location-outline" size={64} color="#667eea" />
-                <Text style={{ marginTop: 16, fontSize: 18, fontWeight: '600', color: '#374151', textAlign: 'center' }}>Select Service Area</Text>
+              <View style={[styles.map, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFF0', padding: 20 }]}>
+                <Ionicons name="location-outline" size={64} color="#4C4EC7" />
+                <Text style={{ marginTop: 16, fontSize: 18, fontWeight: '600', color: '#042C57', textAlign: 'center' }}>Select Service Area</Text>
                 <Text style={{ marginTop: 8, fontSize: 14, color: '#6b7280', textAlign: 'center' }}>Current Location:</Text>
-                <Text style={{ marginTop: 4, fontSize: 14, color: '#374151', textAlign: 'center', fontFamily: 'monospace' }}>
+                <Text style={{ marginTop: 4, fontSize: 14, color: '#042C57', textAlign: 'center', fontFamily: 'monospace' }}>
                   {pickedLocation?.latitude.toFixed(6)}, {pickedLocation?.longitude.toFixed(6)}
                 </Text>
                 <Text style={{ marginTop: 16, fontSize: 14, color: '#6b7280', textAlign: 'center' }}>Service Radius: {serviceRadius} km</Text>
                 
                 {/* Coordinate Input */}
                 <View style={{ width: '100%', marginTop: 20 }}>
-                  <Text style={{ fontSize: 14, fontWeight: '600', marginBottom: 8, color: '#374151' }}>Enter Coordinates</Text>
+                  <Text style={{ fontSize: 14, fontWeight: '600', marginBottom: 8, color: '#042C57' }}>Enter Coordinates</Text>
                   <View style={{ flexDirection: 'row', marginBottom: 12 }}>
                     <View style={{ flex: 1, marginRight: 8 }}>
                       <Text style={{ fontSize: 12, color: '#6b7280', marginBottom: 4 }}>Latitude</Text>
@@ -1452,7 +1472,7 @@ export default function Ticket() {
 
                   
                   <TouchableOpacity
-                    style={{ backgroundColor: '#667eea', borderRadius: 8, padding: 12, alignItems: 'center' }}
+                    style={{ backgroundColor: '#4C4EC7', borderRadius: 8, padding: 12, alignItems: 'center' }}
                     onPress={async () => {
                       try {
                         let { status } = await Location.requestForegroundPermissionsAsync();
@@ -1476,28 +1496,28 @@ export default function Ticket() {
                 </View>
               </View>
             ) : (
-              <View style={[styles.map, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#f8fafc' }]}>
-                <ActivityIndicator size="large" color="#667eea" />
+              <View style={[styles.map, { alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFF0' }]}>
+                <ActivityIndicator size="large" color="#4C4EC7" />
                 <Text style={{ marginTop: 16, fontSize: 14, color: '#6b7280' }}>Getting your location...</Text>
               </View>
             )}
             
             {/* Radius Control */}
             <View style={{ position: 'absolute', bottom: 100, left: 20, right: 20, backgroundColor: 'white', borderRadius: 12, padding: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 3.84, elevation: 5 }}>
-              <Text style={{ fontSize: 14, fontWeight: '600', marginBottom: 8, color: '#374151' }}>Service Area Radius: {serviceRadius} km</Text>
+              <Text style={{ fontSize: 14, fontWeight: '600', marginBottom: 8, color: '#042C57' }}>Service Area Radius: {serviceRadius} km</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <TouchableOpacity 
                   onPress={() => setServiceRadius(Math.max(50, serviceRadius - 25))}
-                  style={{ backgroundColor: '#667eea', borderRadius: 8, padding: 8, marginRight: 12 }}
+                  style={{ backgroundColor: '#4C4EC7', borderRadius: 8, padding: 8, marginRight: 12 }}
                 >
                   <Ionicons name="remove" size={20} color="#fff" />
                 </TouchableOpacity>
                 <View style={{ flex: 1, height: 4, backgroundColor: '#e5e7eb', borderRadius: 2 }}>
-                  <View style={{ width: `${(serviceRadius / 200) * 100}%`, height: '100%', backgroundColor: '#667eea', borderRadius: 2 }} />
+                  <View style={{ width: `${(serviceRadius / 200) * 100}%`, height: '100%', backgroundColor: '#4C4EC7', borderRadius: 2 }} />
                 </View>
                 <TouchableOpacity 
                   onPress={() => setServiceRadius(Math.min(200, serviceRadius + 25))}
-                  style={{ backgroundColor: '#667eea', borderRadius: 8, padding: 8, marginLeft: 12 }}
+                  style={{ backgroundColor: '#4C4EC7', borderRadius: 8, padding: 8, marginLeft: 12 }}
                 >
                   <Ionicons name="add" size={20} color="#fff" />
                 </TouchableOpacity>
@@ -1512,7 +1532,7 @@ export default function Ticket() {
               
               <TouchableOpacity style={styles.confirmButton} onPress={activeTab === 'createService' ? confirmServiceLocation : confirmLocation}>
                 <LinearGradient
-                  colors={['#667eea', '#764ba2']}
+                  colors={['#4C4EC7', '#4C4EC7']}
                   style={styles.confirmButtonGradient}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 0 }}
@@ -1554,7 +1574,7 @@ function mapIconName(ioniconsName: string): string {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
   },
   header: {},
   headerGradient: {
@@ -1578,7 +1598,7 @@ const styles = StyleSheet.create({
   },
   tabContainer: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     marginHorizontal: 16,
     marginTop: -20,
     borderRadius: 16,
@@ -1598,7 +1618,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   activeTab: {
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#FFFFF0',
   },
   tabText: {
     fontSize: 14,
@@ -1607,7 +1627,7 @@ const styles = StyleSheet.create({
     marginLeft: 6,
   },
   activeTabText: {
-    color: '#667eea',
+    color: '#4C4EC7',
     fontWeight: '600',
   },
   content: {
@@ -1621,7 +1641,7 @@ const styles = StyleSheet.create({
     paddingTop: 24,
   },
   formCard: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 20,
     padding: 24,
     shadowColor: '#000',
@@ -1633,7 +1653,7 @@ const styles = StyleSheet.create({
   formTitle: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#1e293b',
+    color: '#042C57',
     marginBottom: 24,
     textAlign: 'center',
   },
@@ -1643,13 +1663,13 @@ const styles = StyleSheet.create({
   inputLabel: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#374151',
+    color: '#042C57',
     marginBottom: 8,
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#e2e8f0',
@@ -1663,7 +1683,7 @@ const styles = StyleSheet.create({
   textInput: {
     flex: 1,
     fontSize: 16,
-    color: '#1e293b',
+    color: '#042C57',
     paddingVertical: 8,
     paddingHorizontal: 4,
     minHeight: 44,
@@ -1712,7 +1732,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 40,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     borderWidth: 2,
     borderColor: '#e2e8f0',
@@ -1721,7 +1741,7 @@ const styles = StyleSheet.create({
   uploadText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#667eea',
+    color: '#4C4EC7',
     marginTop: 8,
   },
   uploadSubtext: {
@@ -1733,7 +1753,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     borderWidth: 1,
     borderColor: '#e2e8f0',
@@ -1747,7 +1767,7 @@ const styles = StyleSheet.create({
   },
   locationText: {
     fontSize: 16,
-    color: '#1e293b',
+    color: '#042C57',
   },
   placeholderText: {
     color: '#a1a1aa',
@@ -1799,7 +1819,7 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#374151',
+    color: '#042C57',
     marginTop: 16,
     marginBottom: 8,
   },
@@ -1810,7 +1830,7 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   emptyButton: {
-    backgroundColor: '#667eea',
+    backgroundColor: '#4C4EC7',
     paddingHorizontal: 24,
     paddingVertical: 12,
     borderRadius: 12,
@@ -1821,7 +1841,7 @@ const styles = StyleSheet.create({
     color: '#fff',
   },
   ticketCard: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     marginBottom: 16,
     shadowColor: '#000',
@@ -1864,14 +1884,14 @@ const styles = StyleSheet.create({
   ticketName: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#1e293b',
+    color: '#042C57',
     flex: 1,
     marginRight: 12,
   },
   ticketPrice: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#667eea',
+    color: '#4C4EC7',
   },
   ticketDetails: {
     marginBottom: 12,
@@ -1895,7 +1915,7 @@ const styles = StyleSheet.create({
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
   },
   modalOverlay: {
     flex: 1,
@@ -1906,7 +1926,7 @@ const styles = StyleSheet.create({
   modalContentList: {
     width: '80%',
     maxHeight: 400,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     paddingVertical: 8,
   },
@@ -1918,10 +1938,10 @@ const styles = StyleSheet.create({
   },
   modalOptionText: {
     fontSize: 16,
-    color: '#111827',
+    color: '#042C57',
   },
   dropdownButtonCompact: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#e2e8f0',
@@ -1935,14 +1955,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 16,
     paddingTop: Platform.OS === 'ios' ? 60 : 40,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderBottomWidth: 1,
     borderBottomColor: '#e2e8f0',
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#1e293b',
+    color: '#042C57',
   },
   map: {
     flex: 1,
@@ -1979,7 +1999,7 @@ const styles = StyleSheet.create({
     top: 40,
     left: 16,
     right: 16,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1996,13 +2016,13 @@ const styles = StyleSheet.create({
     flex: 1,
     marginLeft: 8,
     fontSize: 16,
-    color: '#1e293b',
+    color: '#042C57',
   },
   currentLocationButton: {
     position: 'absolute',
     top: 80,
     right: 16,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 30,
     padding: 10,
     elevation: 5,
@@ -2016,7 +2036,7 @@ const styles = StyleSheet.create({
     bottom: 20,
     left: 16,
     right: 16,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     padding: 16,
     elevation: 5,
@@ -2028,7 +2048,7 @@ const styles = StyleSheet.create({
   radiusLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#374151',
+    color: '#042C57',
     marginBottom: 12,
     textAlign: 'center',
   },
@@ -2038,7 +2058,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   radiusButton: {
-    backgroundColor: '#667eea',
+    backgroundColor: '#4C4EC7',
     borderRadius: 20,
     width: 32,
     height: 32,
@@ -2054,7 +2074,7 @@ const styles = StyleSheet.create({
   },
   sliderFill: {
     height: '100%',
-    backgroundColor: '#667eea',
+    backgroundColor: '#4C4EC7',
     borderRadius: 2,
   },
   radiusHint: {
@@ -2068,7 +2088,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 24,
     paddingVertical: 20,
     paddingBottom: Platform.OS === 'ios' ? 40 : 20,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderTopWidth: 1,
     borderTopColor: '#e2e8f0',
   },
@@ -2078,7 +2098,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#FFFFF0',
     marginRight: 12,
   },
   cancelButtonText: {
@@ -2111,7 +2131,7 @@ const styles = StyleSheet.create({
   comingSoonTitle: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#1e293b',
+    color: '#042C57',
     marginTop: 16,
     marginBottom: 8,
   },

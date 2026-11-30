@@ -236,7 +236,7 @@ export default function ChatScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: '#FFFFF0',
   },
   header: {
     flexDirection: 'row',
@@ -245,7 +245,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#E5E7EB',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
   },
   backButton: {
     padding: 8,
@@ -301,7 +301,7 @@ const styles = StyleSheet.create({
     borderBottomRightRadius: 4,
   },
   theirMessageBubble: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderBottomLeftRadius: 4,
   },
   messageText: {
@@ -329,14 +329,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderTopWidth: 1,
     borderTopColor: '#E5E7EB',
   },
   input: {
     flex: 1,
     minHeight: 40,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFF0',
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 8,

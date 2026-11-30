@@ -1,6 +1,7 @@
 import { OrderStatusBadge } from '@/src/components/orders/OrderStatusBadge';
 import { useOrders } from '@/src/hooks/useOrders';
 import { Order } from '@/src/models/types';
+import { sortCompletedOrders } from '@/src/utils/timestamps';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -10,19 +11,21 @@ const orderTabs = [
   { id: 'counter_offered', label: 'Counter Offers' },
   { id: 'pending', label: 'Pending' },
   { id: 'confirmed', label: 'Confirmed' },
-  { id: 'completed', label: 'Completed' },
   { id: 'rejected', label: 'Rejected' },
 ];
 
 export default function ClientOrdersScreen() {
   const router = useRouter();
   const { orders, loading, error } = useOrders();
-  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'confirmed' | 'completed' | 'rejected' | 'counter_offered'>('all');
+  const [ordersView, setOrdersView] = useState<'active' | 'archived'>('active');
+  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'confirmed' | 'rejected' | 'counter_offered'>('all');
 
+  const activeOrders = useMemo(() => orders.filter((order) => order.status !== 'completed'), [orders]);
+  const archivedOrders = useMemo(() => sortCompletedOrders(orders), [orders]);
   const filteredOrders = useMemo(() => {
-    if (activeTab === 'all') return orders;
-    return orders.filter((order) => order.status === activeTab);
-  }, [orders, activeTab]);
+    if (activeTab === 'all') return activeOrders;
+    return activeOrders.filter((order) => order.status === activeTab);
+  }, [activeOrders, activeTab]);
 
   const openInvoice = async (invoiceUrl?: string) => {
     if (!invoiceUrl) {
@@ -39,8 +42,9 @@ export default function ClientOrdersScreen() {
 
   const getStatusColor = (status: string) => {
     switch (status) {
-      case 'confirmed': return '#34c759';
+      case 'confirmed': return '#04F188';
       case 'rejected': return '#ff3b30';
+      case 'completed': return '#2563eb';
       case 'pending':
       case 'counter_offered': return '#9e9e9e';
       default: return '#e5e7eb';
@@ -51,6 +55,12 @@ export default function ClientOrdersScreen() {
     if (item.counterOfferPrice != null) return item.counterOfferPrice;
     if (item.totalPrice != null && item.totalPrice !== (item.clientPrice ?? item.budget)) return item.totalPrice;
     return item.clientPrice ?? item.budget ?? 0;
+  };
+
+  const formatDate = (value: string | undefined) => {
+    if (!value) return 'Unavailable';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? 'Unavailable' : date.toLocaleString();
   };
 
   const renderItem = ({ item }: { item: Order }) => {
@@ -66,10 +76,28 @@ export default function ClientOrdersScreen() {
         </View>
 
         <Text style={styles.descriptionText}>{item.notes || item.description || 'No additional notes'}</Text>
-        <Text style={[styles.priceText, { color: '#34c759', fontSize: 20 }]}>{finalPrice.toFixed(2)} MAD</Text>
+        <Text style={styles.metaText}>Order ID: {item.id}</Text>
+        {ordersView === 'archived' ? (
+          <>
+            <Text style={styles.metaText}>Artist: {item.artistName || 'Artist'}</Text>
+            <Text style={styles.metaText}>
+              {item.completedAt
+                ? `Completed: ${formatDate(item.completedAt)}`
+                : `Completion date unavailable; ordered ${formatDate(item.createdAt)}`}
+            </Text>
+            <Text style={styles.metaText}>Final status: Completed</Text>
+          </>
+        ) : null}
+        <Text style={[styles.priceText, { color: '#04F188', fontSize: 20 }]}>{finalPrice.toFixed(2)} MAD</Text>
 
         <View style={styles.actionRow}>
-          <TouchableOpacity style={styles.detailsButton} onPress={() => router.push(`/(client)/order/${item.id}`)}>
+          <TouchableOpacity
+            style={styles.detailsButton}
+            onPress={() => router.push({
+              pathname: '/(client)/(hidden)/order/[orderId]',
+              params: { orderId: item.id },
+            })}
+          >
             <Text style={styles.detailsButtonText}>View details</Text>
           </TouchableOpacity>
           <TouchableOpacity
@@ -87,7 +115,7 @@ export default function ClientOrdersScreen() {
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#4f46e5" />
+        <ActivityIndicator size="large" color="#4C4EC7" />
         <Text style={styles.loadingText}>Loading your orders...</Text>
       </View>
     );
@@ -104,31 +132,56 @@ export default function ClientOrdersScreen() {
   return (
     <View style={styles.screen}>
       <Text style={styles.pageTitle}>My Orders</Text>
-      <View style={styles.tabRow}>
-        {orderTabs.map((tab) => (
+      <View style={styles.viewTabRow} accessibilityRole="tablist">
+        {([
+          { id: 'active', label: `Active Orders (${activeOrders.length})` },
+          { id: 'archived', label: `Archived Orders (${archivedOrders.length})` },
+        ] as const).map((tab) => (
           <TouchableOpacity
             key={tab.id}
-            style={[styles.tabItem, activeTab === tab.id && styles.tabActive]}
-            onPress={() => setActiveTab(tab.id as any)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: ordersView === tab.id }}
+            style={[styles.viewTabItem, ordersView === tab.id && styles.tabActive]}
+            onPress={() => setOrdersView(tab.id)}
           >
-            <Text style={[styles.tabText, activeTab === tab.id && styles.tabTextActive]}>{tab.label}</Text>
+            <Text style={[styles.tabText, ordersView === tab.id && styles.tabTextActive]}>{tab.label}</Text>
           </TouchableOpacity>
         ))}
       </View>
+      {ordersView === 'active' ? (
+        <View style={styles.tabRow}>
+          {orderTabs.map((tab) => (
+            <TouchableOpacity
+              key={tab.id}
+              style={[styles.tabItem, activeTab === tab.id && styles.tabActive]}
+              onPress={() => setActiveTab(tab.id as typeof activeTab)}
+            >
+              <Text style={[styles.tabText, activeTab === tab.id && styles.tabTextActive]}>{tab.label}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      ) : null}
 
       <FlatList
-        data={filteredOrders}
+        data={ordersView === 'active' ? filteredOrders : archivedOrders}
         keyExtractor={(item) => item.id}
         renderItem={renderItem}
         contentContainerStyle={styles.listContainer}
         ListEmptyComponent={() => (
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyText}>You have no orders yet.</Text>
-            <TouchableOpacity onPress={() => router.push('/(client)/search')}>
-              <Text style={styles.browseText}>Browse artists</Text>
-            </TouchableOpacity>
+            <Text style={styles.emptyText}>
+              {ordersView === 'archived' ? 'No completed orders yet.' : 'You have no active orders yet.'}
+            </Text>
+            {ordersView === 'active' ? (
+              <TouchableOpacity onPress={() => router.replace('/(client)/(tabs)/search')}>
+                <Text style={styles.browseText}>Browse artists</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         )}
+        ListHeaderComponent={ordersView === 'archived' && !loading && !error
+          ? () => <Text style={styles.archiveNote}>Completed orders are sorted by completion date, newest first.</Text>
+          : undefined}
       />
     </View>
   );
@@ -137,7 +190,7 @@ export default function ClientOrdersScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     paddingTop: 24,
     paddingHorizontal: 16,
   },
@@ -150,6 +203,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     marginBottom: 12,
   },
+  viewTabRow: {
+    flexDirection: 'row',
+    marginBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e5e7eb',
+  },
+  viewTabItem: {
+    flex: 1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
   tabItem: {
     flex: 1,
     paddingVertical: 10,
@@ -158,21 +224,21 @@ const styles = StyleSheet.create({
     borderBottomColor: 'transparent',
   },
   tabActive: {
-    borderBottomColor: '#4f46e5',
+    borderBottomColor: '#4C4EC7',
   },
   tabText: {
     fontSize: 14,
     color: '#6b7280',
   },
   tabTextActive: {
-    color: '#1f2937',
+    color: '#042C57',
     fontWeight: '700',
   },
   listContainer: {
     paddingBottom: 24,
   },
   card: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     padding: 16,
     marginBottom: 16,
@@ -201,8 +267,13 @@ const styles = StyleSheet.create({
     marginBottom: 12,
     minHeight: 40,
   },
+  archiveNote: {
+    color: '#6b7280',
+    fontSize: 13,
+    marginBottom: 12,
+  },
   priceText: {
-    color: '#111827',
+    color: '#042C57',
     fontSize: 16,
     fontWeight: '700',
     marginBottom: 4,
@@ -210,7 +281,7 @@ const styles = StyleSheet.create({
   metaText: {
     color: '#6b7280',
     fontSize: 13,
-    marginBottom: 12,
+    marginBottom: 6,
   },
   actionRow: {
     flexDirection: 'row',
@@ -221,11 +292,11 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#FFFFF0',
     alignItems: 'center',
   },
   detailsButtonText: {
-    color: '#4338ca',
+    color: '#4C4EC7',
     fontWeight: '700',
   },
   invoiceButton: {
@@ -253,7 +324,7 @@ const styles = StyleSheet.create({
   },
   browseText: {
     fontSize: 15,
-    color: '#4338ca',
+    color: '#4C4EC7',
     fontWeight: '700',
   },
   loadingContainer: {

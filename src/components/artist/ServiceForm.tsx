@@ -673,7 +673,7 @@ export const ServiceForm: React.FC<ServiceFormProps> = ({
         {selectedLocation && (
           <View style={styles.locationInfo}>
             <View style={styles.locationInfoHeader}>
-              <Ionicons name="checkmark-circle" size={20} color="#4CAF50" />
+              <Ionicons name="checkmark-circle" size={20} color="#04F188" />
               <Text style={styles.locationInfoTitle}>Location Selected</Text>
             </View>
             <Text style={styles.locationText}>
@@ -969,7 +969,7 @@ const styles = StyleSheet.create({
     marginBottom: Theme.spacing.sm,
   },
   input: {
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#FFFFF0',
     borderRadius: Theme.borderRadius.sm,
     padding: Theme.spacing.md,
     marginBottom: Theme.spacing.md,
@@ -1000,7 +1000,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: -10,
     right: -10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderRadius: 15,
   },
   addImageButton: {
@@ -1033,7 +1033,7 @@ const styles = StyleSheet.create({
   videoPlaceholder: {
     width: '100%',
     height: '100%',
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#FFFFF0',
     borderRadius: Theme.borderRadius.sm,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1050,7 +1050,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: -10,
     right: -10,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderRadius: 15,
   },
   addVideoButton: {
@@ -1074,7 +1074,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: Theme.spacing.sm,
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#FFFFF0',
     borderRadius: Theme.borderRadius.sm,
     marginTop: Theme.spacing.sm,
   },
@@ -1090,7 +1090,7 @@ const styles = StyleSheet.create({
   optionItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#FFFFF0',
     borderRadius: Theme.borderRadius.sm,
     marginBottom: Theme.spacing.sm,
     padding: Theme.spacing.sm,
@@ -1206,7 +1206,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#FFFFF0',
     borderRadius: Theme.borderRadius.sm,
     padding: Theme.spacing.md,
   },
@@ -1228,7 +1228,7 @@ const styles = StyleSheet.create({
   },
   modalContent: {
     width: '80%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderRadius: Theme.borderRadius.md,
     padding: Theme.spacing.md,
     maxHeight: 400,
@@ -1247,7 +1247,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#FFFFF0',
     borderRadius: Theme.borderRadius.sm,
     padding: Theme.spacing.md,
     marginBottom: Theme.spacing.md,
@@ -1261,7 +1261,7 @@ const styles = StyleSheet.create({
     marginLeft: 8,
   },
   locationInfo: {
-    backgroundColor: '#F5F5F5',
+    backgroundColor: '#FFFFF0',
     borderRadius: Theme.borderRadius.sm,
     padding: Theme.spacing.md,
     marginBottom: Theme.spacing.md,
@@ -1297,7 +1297,7 @@ const styles = StyleSheet.create({
   },
   mapModalContainer: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
   },
   mapModalHeader: {
     flexDirection: 'row',
@@ -1321,7 +1321,7 @@ const styles = StyleSheet.create({
   },
 
   radiusSliderContainer: {
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     padding: 16,
     marginBottom: 16,
@@ -1340,7 +1340,7 @@ const styles = StyleSheet.create({
   radiusSliderButton: {
     width: 40,
     height: 40,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 20,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1367,7 +1367,7 @@ const styles = StyleSheet.create({
   radiusQuickButton: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#ddd',
@@ -1397,7 +1397,7 @@ const styles = StyleSheet.create({
   },
 
   regionSelectorContainer: {
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     padding: 16,
     marginBottom: 16,
@@ -1416,7 +1416,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 12,
     paddingHorizontal: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
     marginBottom: 8,
     borderWidth: 1,
@@ -1448,7 +1448,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 16,
     right: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderRadius: 24,
     padding: 12,
     shadowColor: '#000',

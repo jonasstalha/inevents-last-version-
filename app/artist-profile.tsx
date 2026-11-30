@@ -19,17 +19,17 @@ import { fetchArtistById } from '../src/firebase/artistsService';
 
 // ─── Design Tokens ──────────────────────────────────────────────────────────
 const T = {
-  bg: '#F7F6F3',
-  surface: '#FFFFFF',
-  surfaceAlt: '#F0EEE9',
+  bg: '#FFFFF0',
+  surface: '#FFFFF0',
+  surfaceAlt: '#FFFFF0',
   border: '#E8E5DF',
-  accent: '#1A0A2E',
-  accentMid: '#3D1A6E',
-  accentLight: '#EDE8F7',
-  accentGlow: '#7C3AED',
-  green: '#16A34A',
+  accent: '#042C57',
+  accentMid: '#4C4EC7',
+  accentLight: '#FFFFF0',
+  accentGlow: '#4C4EC7',
+  green: '#04F188',
   yellow: '#F59E0B',
-  text: '#111018',
+  text: '#042C57',
   textMid: '#4B4860',
   textMuted: '#9590A8',
   radius: 16,
@@ -131,8 +131,8 @@ const ArtistProfileScreen = () => {
   const [isOwnProfile, setIsOwnProfile] = useState(false);
 
   const handleBackPress = useCallback(() => {
-    if ((router as any).canGoBack?.()) { router.back(); return; }
-    router.replace('/(client)');
+    if (router.canGoBack()) { router.back(); return; }
+    router.replace('/(client)/(tabs)/home');
   }, [router]);
 
   const handleEditProfile = useCallback(() => {

@@ -46,6 +46,7 @@ export interface ServiceData {
   categories?: string[];
   items: ServiceItem[];
   images?: string[];
+  thumbnails?: Array<string | null>;
   video?: string;
   videos?: string[];
   basePrice?: number;
@@ -57,4 +58,53 @@ export interface ServiceData {
   visibility?: string;
   searchKeywords?: string[];
   [key: string]: any; // For other dynamic fields
+}
+
+export interface FetchedServiceResult {
+  id: string;
+  userId: string;
+  title?: string;
+  name?: string;
+  description?: string;
+  category?: string;
+  categoryName?: string;
+  categories?: string[];
+  price?: number | string;
+  basePrice?: number;
+  locationName?: string;
+  location?: string;
+  city?: string;
+  region?: string;
+  artistId?: string;
+  artistName?: string;
+  image?: string;
+  cover?: string;
+  imageUrl?: string;
+  coverUrl?: string;
+  images?: string[];
+  thumbnails?: Array<string | null>;
+  video?: string;
+  videoUrl?: string;
+  videoUri?: string;
+  videos?: string[];
+  videoUrls?: string[];
+  videoUris?: string[];
+  items?: FetchedServiceItem[];
+  extras?: FetchedServiceItem[];
+  addOns?: FetchedServiceItem[];
+  extraServices?: FetchedServiceItem[];
+  extraServicesList?: FetchedServiceItem[];
+  deliveryTime?: string;
+  tags?: string | string[];
+  comments: Array<{ id: string; [field: string]: unknown }>;
+}
+
+export interface FetchedServiceItem {
+  id?: string;
+  title?: string;
+  name?: string;
+  description?: string;
+  price?: number | string;
+  maxQuantity?: number | string;
+  type?: string;
 }

@@ -28,13 +28,20 @@ export interface MarketplaceServiceSummary {
   location: string;
   basePrice: number;
   rating: number;
-  ratingCount: number;
-  totalRating: number;
-  totalRaters: number;
+  ratingCount?: number;
+  reviewCount?: number;
+  reviewsCount?: number;
+  totalRatings?: number;
+  averageRating?: number;
+  avgRating?: number;
+  ratingTotal?: number;
+  totalRating?: number;
+  totalRaters?: number;
   ordersCount: number;
   providerName: string;
   providerImage: string;
   image: string;
+  thumbnail?: string;
   createdAtTimestamp: number;
 }
 
@@ -50,6 +57,12 @@ export interface MarketplaceArtistSummary {
   region: string;
   profileImage: string;
   rating: number;
+  ratingCount?: number;
+  reviewCount?: number;
+  reviewsCount?: number;
+  totalRatings?: number;
+  averageRating?: number;
+  avgRating?: number;
   featured: boolean;
   storeId: string;
   createdAtTimestamp: number;
@@ -71,16 +84,62 @@ interface MarketplaceSearchRequest {
   exclude?: { serviceId: string; userId: string };
 }
 
+const inFlightSearches = new Map<string, Promise<MarketplaceSearchResponse<unknown>>>();
+
 export const searchMarketplace = async <T>(
   request: MarketplaceSearchRequest,
 ): Promise<MarketplaceSearchResponse<T>> => {
-  const callable = httpsCallable<MarketplaceSearchRequest, MarketplaceSearchResponse<T>>(
-    getFunctions(app),
-    'searchMarketplace',
-  );
   const filters = Object.fromEntries(
     Object.entries(request.filters || {}).filter(([, value]) => value !== undefined && value !== ''),
   );
-  const { data } = await callable({ ...request, filters });
-  return data;
+  const normalizedRequest = { ...request, filters };
+  const requestKey = JSON.stringify(normalizedRequest);
+  const existingRequest = inFlightSearches.get(requestKey);
+  if (existingRequest) {
+    return await existingRequest as MarketplaceSearchResponse<T>;
+  }
+
+  const pendingRequest = (async (): Promise<MarketplaceSearchResponse<T>> => {
+    const callable = httpsCallable<MarketplaceSearchRequest, MarketplaceSearchResponse<T>>(
+      getFunctions(app),
+      'searchMarketplace',
+    );
+    const startedAt = Date.now();
+    if (__DEV__) {
+      console.info('Marketplace callable started', {
+        kind: request.kind,
+        pageSize: request.pageSize ?? 20,
+        hasCursor: Boolean(request.cursor),
+      });
+    }
+    try {
+      const { data } = await callable(normalizedRequest);
+      if (__DEV__) {
+        console.info('Marketplace callable completed', {
+          kind: request.kind,
+          resultCount: data.results.length,
+          durationMs: Date.now() - startedAt,
+        });
+      }
+      return data;
+    } catch (error) {
+      if (__DEV__) {
+        console.warn('Marketplace callable failed', {
+          kind: request.kind,
+          durationMs: Date.now() - startedAt,
+          error,
+        });
+      }
+      throw error;
+    }
+  })();
+
+  inFlightSearches.set(requestKey, pendingRequest);
+  try {
+    return await pendingRequest;
+  } finally {
+    if (inFlightSearches.get(requestKey) === pendingRequest) {
+      inFlightSearches.delete(requestKey);
+    }
+  }
 };

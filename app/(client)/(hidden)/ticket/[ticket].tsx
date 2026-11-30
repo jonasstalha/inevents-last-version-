@@ -7,13 +7,17 @@ export default function TicketDetailScreen() {
   const router = useRouter();
 
   const handleGoBack = () => {
-    router.back();
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(client)/(tabs)/tickets');
+    }
   };
 
   return (
     <View style={styles.container}>
       <View style={styles.content}>
-        <Ionicons name="construct" size={80} color="#6C63FF" />
+        <Ionicons name="construct" size={80} color="#4C4EC7" />
         <Text style={styles.title}>Under Development</Text>
         <Text style={styles.subtitle}>Coming Soon</Text>
         <Text style={styles.message}>
@@ -30,7 +34,7 @@ export default function TicketDetailScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: '#FFFFF0',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -42,14 +46,14 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 28,
     fontWeight: 'bold',
-    color: '#1F3A5F',
+    color: '#042C57',
     marginTop: 20,
     marginBottom: 8,
   },
   subtitle: {
     fontSize: 20,
     fontWeight: '600',
-    color: '#6C63FF',
+    color: '#4C4EC7',
     marginBottom: 20,
   },
   message: {
@@ -60,7 +64,7 @@ const styles = StyleSheet.create({
     marginBottom: 30,
   },
   button: {
-    backgroundColor: '#6C63FF',
+    backgroundColor: '#4C4EC7',
     paddingVertical: 14,
     paddingHorizontal: 40,
     borderRadius: 25,

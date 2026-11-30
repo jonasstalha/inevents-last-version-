@@ -16,6 +16,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useVideoPlayer, VideoView } from "expo-video";
 import { getAuth } from "firebase/auth";
 import { getDownloadURL, ref as storageRef } from "firebase/storage";
+import { useAuth } from "@/src/context/AuthContext";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -39,16 +40,13 @@ import {
 } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-aware-scroll-view";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  isMobileAppLinkFallback,
+  ServiceAppInstallFallback,
+} from "@/src/components/client/ServiceAppInstallFallback";
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get("window");
 const isSmallScreen = screenWidth < 375;
-
-// ─────────────────────────────────────────────────────────────
-// Tab bar dimensions
-// ─────────────────────────────────────────────────────────────
-const TAB_BAR_HEIGHT = 64;
-const TAB_BAR_BOTTOM_INSET = Platform.OS === "ios" ? 20 : 8;
-const TOTAL_TAB_BAR_HEIGHT = TAB_BAR_HEIGHT + TAB_BAR_BOTTOM_INSET;
 
 // ─────────────────────────────────────────────────────────────
 // Design tokens — single source of truth for the look & feel
@@ -56,22 +54,22 @@ const TOTAL_TAB_BAR_HEIGHT = TAB_BAR_HEIGHT + TAB_BAR_BOTTOM_INSET;
 const COLORS = {
   // Backgrounds
   bg: "#F7F8FB",
-  surface: "#FFFFFF",
+  surface: "#FFFFF0",
   surfaceMuted: "#F4F5F9",
   surfaceSubtle: "#FAFBFD",
 
   // Text
-  text: "#0F172A",
+  text: "#042C57",
   textMuted: "#64748B",
   textSubtle: "#94A3B8",
 
   // Primary
-  primary: "#6366F1",
-  primaryDark: "#4F46E5",
-  primarySoft: "#EEF0FF",
+  primary: "#4C4EC7",
+  primaryDark: "#042C57",
+  primarySoft: "#FFFFF0",
 
   // Accents
-  success: "#10B981",
+  success: "#04F188",
   successSoft: "#ECFDF5",
   warning: "#F59E0B",
   danger: "#EF4444",
@@ -85,7 +83,7 @@ const COLORS = {
 
   // Misc
   overlay: "rgba(15, 23, 42, 0.55)",
-  shadow: "#0F172A",
+  shadow: "#042C57",
 };
 
 const RADIUS = {
@@ -123,7 +121,8 @@ function ServiceVideo({ uri, style }: { uri: string; style: any }) {
   );
 }
 
-export default function ServiceDetailScreen() {
+function ServiceDetailScreen() {
+  const { user } = useAuth();
   const { gigId, userId: ownerIdParam } = useLocalSearchParams();
   const serviceId = Array.isArray(gigId) ? gigId[0] : gigId;
   const ownerId = Array.isArray(ownerIdParam) ? ownerIdParam[0] : ownerIdParam;
@@ -199,6 +198,12 @@ export default function ServiceDetailScreen() {
   } | null>(null);
   const scrollY = useRef(new Animated.Value(0)).current;
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const isArtistView =
+    user?.role === "artist" ||
+    Boolean(
+      user?.uid &&
+        user.uid === (serviceData?.userId || serviceData?.artistId || ownerId),
+    );
 
   const handleImagePress = (media: MediaItem) => {
     const imageIndex = imageItems.findIndex((image) => image.uri === media.uri);
@@ -318,9 +323,8 @@ export default function ServiceDetailScreen() {
   useEffect(() => {
     const fetchData = async () => {
       if (hasInvalidServiceId) {
-        setError("No service ID provided");
+        setError("This service link is invalid.");
         setIsLoading(false);
-        router.replace("/(client)/search");
         return;
       }
 
@@ -328,7 +332,6 @@ export default function ServiceDetailScreen() {
         setIsLoading(true);
         // Fetch service data
         const service = await fetchServiceByIdFromFirebase(serviceId, ownerId);
-
         const resolveStorageUrl = async (uri?: string | null) => {
           if (!uri) return null;
           const value = String(uri).trim();
@@ -490,7 +493,7 @@ export default function ServiceDetailScreen() {
               user: commentAny.userName || commentAny.user || "Anonymous User",
               userId: commentAny.userId,
               text: commentAny.text || commentAny.content || "",
-              rating: commentAny.rating || 5,
+              rating: Number(commentAny.rating ?? commentAny.stars ?? commentAny.score) || 0,
               date: commentAny.createdAt
                 ? typeof commentAny.createdAt === "string"
                   ? new Date(commentAny.createdAt).toLocaleDateString()
@@ -510,25 +513,28 @@ export default function ServiceDetailScreen() {
         }).start();
       } catch (error) {
         console.error("Error fetching service details:", error);
-        setError("Failed to load service details. Please try again.");
+        setError(
+          error instanceof Error && /not found/i.test(error.message)
+            ? "This service is no longer available."
+            : "Failed to load service details. Please try again.",
+        );
       } finally {
         setIsLoading(false);
       }
     };
 
     fetchData();
-  }, [serviceId, hasInvalidServiceId, router]);
+  }, [serviceId, hasInvalidServiceId, router, user?.uid]);
 
   // Calculate real average rating from reviews/comments
-  const realAvgRating =
-    reviews.length > 0
-      ? (
-          reviews.reduce(
-            (sum, r) => sum + (typeof r.rating === "number" ? r.rating : 0),
-            0,
-          ) / reviews.length
-        ).toFixed(1)
-      : "0.0";
+  const ratedReviews = reviews.filter(
+    (review) => Number.isFinite(review.rating) && review.rating >= 1 && review.rating <= 5,
+  );
+  const realAvgRating = ratedReviews.length > 0
+    ? (
+        ratedReviews.reduce((sum, review) => sum + review.rating, 0) / ratedReviews.length
+      ).toFixed(1)
+    : "0.0";
 
   // Set up default service data structure
   const actualImageSources = (
@@ -745,6 +751,7 @@ export default function ServiceDetailScreen() {
   };
 
   const handleFinalSubmit = async () => {
+    if (isArtistView) return;
     if (orderSubmittingRef.current) return;
     orderSubmittingRef.current = true;
     setOrderSubmitting(true);
@@ -905,7 +912,7 @@ export default function ServiceDetailScreen() {
             text: "OK",
             onPress: () => {
               setShowOfferForm(false);
-              router.push("/(client)/(hidden)/invoices");
+              router.replace("/(client)/(hidden)/invoices");
             },
           },
         ],
@@ -927,6 +934,7 @@ export default function ServiceDetailScreen() {
   };
 
   const handleContinuePress = () => {
+    if (isArtistView) return;
     Keyboard.dismiss();
 
     if (calculatePrice() <= 0) {
@@ -964,6 +972,7 @@ export default function ServiceDetailScreen() {
   };
 
   const handleSendOffer = async () => {
+    if (isArtistView) return;
     try {
       console.log("🎯 Starting order creation process...");
 
@@ -1133,7 +1142,7 @@ export default function ServiceDetailScreen() {
       setShowOfferForm(false);
 
       // Navigate back to client home
-      router.push("/(client)/(hidden)/invoices");
+      router.replace("/(client)/(hidden)/invoices");
     } catch (error: any) {
       console.error("❌ Error creating order:", error);
       console.error("Error code:", error.code);
@@ -1244,7 +1253,13 @@ export default function ServiceDetailScreen() {
         <TouchableOpacity
           activeOpacity={0.85}
           style={styles.errorButton}
-          onPress={() => router.push("/(client)/search")}
+          onPress={() => {
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace("/(client)/(tabs)/search");
+            }
+          }}
         >
           <Ionicons
             name="arrow-back"
@@ -1267,13 +1282,19 @@ export default function ServiceDetailScreen() {
       />
 
       {/* Animated Header — fades in solid background on scroll */}
-      <View style={styles.header} pointerEvents="box-none">
+      <View
+        style={[
+          styles.header,
+          { height: insets.top + 56, paddingBottom: 8 },
+        ]}
+        pointerEvents="box-none"
+      >
         <Animated.View
           pointerEvents="none"
           style={[
             StyleSheet.absoluteFill,
             {
-              backgroundColor: "#fff",
+              backgroundColor: "#FFFFF0",
               opacity: headerBgOpacity,
             },
           ]}
@@ -1286,7 +1307,11 @@ export default function ServiceDetailScreen() {
           activeOpacity={0.85}
           style={styles.headerButton}
           onPress={() => {
-            router.push("/(client)/search");
+            if (router.canGoBack()) {
+              router.back();
+            } else {
+              router.replace("/(client)/(tabs)/search");
+            }
           }}
         >
           <Ionicons name="arrow-back" size={22} color={COLORS.text} />
@@ -1300,7 +1325,8 @@ export default function ServiceDetailScreen() {
         <Animated.ScrollView
           style={{ flex: 1 }}
           contentContainerStyle={{
-            paddingBottom: TOTAL_TAB_BAR_HEIGHT + 120 + insets.bottom,
+            paddingTop: insets.top,
+            paddingBottom: 96 + insets.bottom,
           }}
           onScroll={Animated.event(
             [{ nativeEvent: { contentOffset: { y: scrollY } } }],
@@ -1972,7 +1998,7 @@ export default function ServiceDetailScreen() {
         <View
           style={[
             styles.actionBar,
-            { bottom: TOTAL_TAB_BAR_HEIGHT + insets.bottom },
+            { paddingBottom: 12 + insets.bottom },
           ]}
         >
           <View style={styles.priceSection}>
@@ -1982,19 +2008,21 @@ export default function ServiceDetailScreen() {
               <Text style={styles.totalCurrency}>MAD</Text>
             </View>
           </View>
-          <TouchableOpacity
-            activeOpacity={0.9}
-            style={styles.continueButton}
-            onPress={handleContinuePress}
-          >
-            <Text style={styles.continueButtonText}>Continue</Text>
-            <Ionicons name="arrow-forward" size={18} color="#fff" />
-          </TouchableOpacity>
+          {!isArtistView && (
+            <TouchableOpacity
+              activeOpacity={0.9}
+              style={styles.continueButton}
+              onPress={handleContinuePress}
+            >
+              <Text style={styles.continueButtonText}>Continue</Text>
+              <Ionicons name="arrow-forward" size={18} color="#fff" />
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* Multi-Step Custom Order Modal */}
         <Modal
-          visible={showOfferForm}
+          visible={showOfferForm && !isArtistView}
           animationType="slide"
           transparent
           presentationStyle="overFullScreen"
@@ -2045,7 +2073,7 @@ export default function ServiceDetailScreen() {
                         multiline
                         numberOfLines={4}
                         placeholder="Tell the provider what you need…"
-                        placeholderTextColor={COLORS.textSubtle}
+                        placeholderTextColor={COLORS.text}
                         value={customMessage}
                         onChangeText={setCustomMessage}
                     style={styles.textArea}
@@ -2057,7 +2085,7 @@ export default function ServiceDetailScreen() {
                       <View style={styles.budgetInputContainer}>
                         <TextInput
                           placeholder="0"
-                          placeholderTextColor={COLORS.textSubtle}
+                          placeholderTextColor={COLORS.text}
                           value={clientBudget}
                           onChangeText={setClientBudget}
                           keyboardType="numeric"
@@ -2075,7 +2103,7 @@ export default function ServiceDetailScreen() {
                               setPersonalInfo({ ...personalInfo, fullName: text })
                         }
                         placeholder="Enter your full name"
-                        placeholderTextColor={COLORS.textSubtle}
+                        placeholderTextColor={COLORS.text}
                         style={styles.formInput}
                       />
                     </View>
@@ -2088,7 +2116,7 @@ export default function ServiceDetailScreen() {
                           setPersonalInfo({ ...personalInfo, email: text })
                         }
                         placeholder="your.email@example.com"
-                        placeholderTextColor={COLORS.textSubtle}
+                        placeholderTextColor={COLORS.text}
                         keyboardType="email-address"
                         autoCapitalize="none"
                         style={styles.formInput}
@@ -2103,7 +2131,7 @@ export default function ServiceDetailScreen() {
                           setPersonalInfo({ ...personalInfo, phone: text })
                         }
                         placeholder="+212 xxx xxx xxx"
-                        placeholderTextColor={COLORS.textSubtle}
+                        placeholderTextColor={COLORS.text}
                         keyboardType="phone-pad"
                         style={styles.formInput}
                       />
@@ -2133,7 +2161,7 @@ export default function ServiceDetailScreen() {
                           style={
                             personalInfo.eventDate
                               ? styles.formInputText
-                              : styles.formInputPlaceholder
+                              : [styles.formInputPlaceholder, { color: COLORS.text }]
                           }
                         >
                           {personalInfo.eventDate || "Select event date"}
@@ -2168,7 +2196,7 @@ export default function ServiceDetailScreen() {
                           setPersonalInfo({ ...personalInfo, eventLocation: text })
                         }
                         placeholder="Enter event location"
-                        placeholderTextColor={COLORS.textSubtle}
+                        placeholderTextColor={COLORS.text}
                         style={styles.formInput}
                         autoCorrect={false}
                         autoComplete="off"
@@ -2186,7 +2214,7 @@ export default function ServiceDetailScreen() {
                             couponApplied && styles.couponInputDisabled,
                           ]}
                           placeholder="Enter promo code"
-                          placeholderTextColor={COLORS.textSubtle}
+                          placeholderTextColor={COLORS.text}
                           value={coupon}
                           onChangeText={setCoupon}
                           editable={!couponApplied}
@@ -2251,7 +2279,7 @@ export default function ServiceDetailScreen() {
                       {clientBudget ? (
                         <View style={styles.summaryRow}>
                           <Text style={styles.summaryLabel}>Your budget</Text>
-                          <Text style={[styles.summaryValue, { color: '#6366f1' }]}>
+                          <Text style={[styles.summaryValue, { color: '#4C4EC7' }]}>
                             {Number(clientBudget)} MAD
                           </Text>
                         </View>
@@ -2551,6 +2579,7 @@ export default function ServiceDetailScreen() {
               <FlatList
                 key={previewSessionKey}
                 style={styles.fullScreenContent}
+                contentContainerStyle={styles.fullScreenContentContainer}
                 data={imageItems}
                 horizontal
                 pagingEnabled
@@ -2609,6 +2638,17 @@ export default function ServiceDetailScreen() {
   );
 }
 
+export default function GigRoute() {
+  if (
+    Platform.OS === "web" &&
+    typeof navigator !== "undefined" &&
+    isMobileAppLinkFallback(navigator.userAgent, navigator.maxTouchPoints)
+  ) {
+    return <ServiceAppInstallFallback />;
+  }
+  return <ServiceDetailScreen />;
+}
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -2621,10 +2661,8 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    height: Platform.OS === "ios" ? 100 : 80,
     flexDirection: "row",
     alignItems: "flex-end",
-    paddingBottom: 14,
     paddingHorizontal: 16,
     zIndex: 1000,
   },
@@ -2664,7 +2702,7 @@ const styles = StyleSheet.create({
   // ─── Hero / media ────────────────────────────────────────
   imageSection: {
     position: "relative",
-    backgroundColor: "#0F172A",
+    backgroundColor: "#042C57",
   },
   mediaSlide: {
     width: screenWidth,
@@ -2711,7 +2749,7 @@ const styles = StyleSheet.create({
   },
   mediaDotActive: {
     width: 18,
-    backgroundColor: "#fff",
+    backgroundColor: "#FFFFF0",
   },
 
   // ─── Thumbnails ──────────────────────────────────────────
@@ -2745,7 +2783,7 @@ const styles = StyleSheet.create({
   videoThumbnailContainer: {
     width: "100%",
     height: "100%",
-    backgroundColor: "#1f2937",
+    backgroundColor: "#042C57",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -3373,7 +3411,7 @@ const styles = StyleSheet.create({
   // ─── Action bar ──────────────────────────────────────────
   actionBar: {
     position: "absolute",
-    bottom: TOTAL_TAB_BAR_HEIGHT,
+    bottom: 0,
     left: 0,
     right: 0,
     backgroundColor: COLORS.surface,
@@ -3933,7 +3971,7 @@ const styles = StyleSheet.create({
   videoPlayerPlaceholder: {
     width: "100%",
     height: "100%",
-    backgroundColor: "#0F172A",
+    backgroundColor: "#042C57",
     justifyContent: "center",
     alignItems: "center",
   },
@@ -3994,6 +4032,9 @@ const styles = StyleSheet.create({
   },
   fullScreenContent: {
     flex: 1,
+  },
+  fullScreenContentContainer: {
+    flexGrow: 1,
     justifyContent: "center",
     alignItems: "center",
   },

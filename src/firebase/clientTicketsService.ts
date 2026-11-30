@@ -1,6 +1,7 @@
 import { collection, doc, getDoc, getDocs, getFirestore, orderBy, query } from 'firebase/firestore';
 import { Ticket } from '../models/types';
 import app from './firebaseConfig';
+import { mapWithConcurrency } from '../utils/homeTicketData';
 
 const getMainItemsTotal = (serviceData: any): number => {
   if (!Array.isArray(serviceData?.items) || serviceData.items.length === 0) {
@@ -17,15 +18,28 @@ const getMainItemsTotal = (serviceData: any): number => {
 
 // Fetch all tickets from all users (for client view)
 export const fetchAllTickets = async (): Promise<Ticket[]> => {
+  const startedAt = Date.now();
   const db = getFirestore(app);
   const usersRef = collection(db, 'users');
   const usersSnap = await getDocs(usersRef);
-  const allTickets: Ticket[] = [];
-  for (const userDoc of usersSnap.docs) {
+  const ticketSnapshots = await mapWithConcurrency(usersSnap.docs, 6, async (userDoc) => {
     const ticketsRef = collection(db, 'users', userDoc.id, 'tickets');
-    const ticketsSnap = await getDocs(query(ticketsRef, orderBy('createdAt', 'desc')));
+    return getDocs(query(ticketsRef, orderBy('createdAt', 'desc')));
+  });
+  const allTickets: Ticket[] = [];
+  ticketSnapshots.forEach((ticketsSnap, userIndex) => {
+    const artistId = usersSnap.docs[userIndex].id;
     ticketsSnap.forEach(ticketDoc => {
-      allTickets.push({ id: ticketDoc.id, ...ticketDoc.data(), artistId: userDoc.id } as Ticket);
+      allTickets.push({ id: ticketDoc.id, ...ticketDoc.data(), artistId } as Ticket);
+    });
+  });
+  if (__DEV__) {
+    console.info('Home ticket query completed', {
+      durationMs: Date.now() - startedAt,
+      userDocumentsRead: usersSnap.size,
+      ticketQueries: usersSnap.size,
+      ticketDocumentsReturned: allTickets.length,
+      maximumConcurrentTicketQueries: Math.min(6, usersSnap.size),
     });
   }
   return allTickets;

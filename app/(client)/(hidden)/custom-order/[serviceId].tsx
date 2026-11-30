@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -36,6 +36,13 @@ export default function CustomOrderScreen() {
   const ownerId = Array.isArray(ownerIdParam) ? ownerIdParam[0] : ownerIdParam;
   const router = useRouter();
   const { user } = useAuth();
+  const goBack = useCallback(() => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/(client)/(tabs)/search');
+    }
+  }, [router]);
   
   // Service data
   const [serviceData, setServiceData] = useState<ServiceData | null>(null);
@@ -84,7 +91,7 @@ export default function CustomOrderScreen() {
 
   useEffect(() => {
     fetchServiceData();
-  }, [resolvedServiceId, ownerId]);
+  }, [resolvedServiceId, ownerId, goBack]);
 
   const fetchServiceData = async () => {
     console.log('[CustomOrder] fetchServiceData start', { serviceId });
@@ -97,7 +104,9 @@ export default function CustomOrderScreen() {
           id: foundService.id,
           title: foundService.title || foundService.name || 'Service',
           description: foundService.description || 'No description available',
-          price: foundService.price || 0,
+          price: typeof foundService.price === 'number'
+            ? foundService.price
+            : Number(foundService.price ?? 0),
           category: foundService.category || 'General',
           location: foundService.location || 'Location TBD',
           artistId: foundService.artistId || foundService.userId || 'unknown',
@@ -106,12 +115,12 @@ export default function CustomOrderScreen() {
         });
       } else {
         Alert.alert('Error', 'Service not found');
-        router.back();
+        goBack();
       }
     } catch (error) {
       console.error('Error fetching service:', error);
       Alert.alert('Error', 'Failed to load service details');
-      router.back();
+      goBack();
     } finally {
       setLoading(false);
     }
@@ -211,7 +220,7 @@ CLIENT INFORMATION:
       `;
 
       await createCustomServiceOrder({
-        clientId: (user as any)?.uid || (user as any)?.id || 'unknown',
+        clientId: user.uid,
         artistId: serviceData.artistId,
         serviceId: serviceData.id,
         serviceName: serviceData.title,
@@ -257,11 +266,11 @@ CLIENT INFORMATION:
         [
           {
             text: 'Continue Shopping',
-            onPress: () => router.back()
+            onPress: goBack
           },
           {
             text: 'OK',
-            onPress: () => router.back()
+            onPress: goBack
           }
         ]
       );
@@ -276,7 +285,7 @@ CLIENT INFORMATION:
   if (loading) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color="#6C63FF" />
+        <ActivityIndicator size="large" color="#4C4EC7" />
         <Text style={styles.loadingText}>Loading service details...</Text>
       </View>
     );
@@ -291,8 +300,8 @@ CLIENT INFORMATION:
       <View style={styles.container}>
         {/* Header */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-            <Ionicons name="arrow-back" size={24} color="#1E293B" />
+          <TouchableOpacity onPress={goBack} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={24} color="#042C57" />
           </TouchableOpacity>
         <Text style={styles.headerTitle}>Custom Order</Text>
         <View style={styles.placeholder} />
@@ -475,7 +484,7 @@ CLIENT INFORMATION:
           <View style={styles.formGroup}>
             <Text style={styles.formLabel}>Email</Text>
             <TextInput
-              style={[styles.formInput, { backgroundColor: '#F3F4F6' }]}
+              style={[styles.formInput, { backgroundColor: '#FFFFF0' }]}
               value={personalInfo.email}
               editable={false}
               placeholder="Email address"
@@ -581,7 +590,7 @@ CLIENT INFORMATION:
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: '#FFFFF0',
   },
   header: {
     flexDirection: 'row',
@@ -590,7 +599,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 50,
     paddingBottom: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderBottomWidth: 1,
     borderBottomColor: '#E5E7EB',
   },
@@ -600,7 +609,7 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#1E293B',
+    color: '#042C57',
   },
   placeholder: {
     width: 40,
@@ -610,7 +619,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 40,
     paddingVertical: 20,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
   },
   progressStep: {
     alignItems: 'center',
@@ -625,7 +634,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   progressCircleActive: {
-    backgroundColor: '#6C63FF',
+    backgroundColor: '#4C4EC7',
   },
   progressCircleInactive: {
     backgroundColor: '#E5E7EB',
@@ -645,13 +654,13 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   progressLabelActive: {
-    color: '#6C63FF',
+    color: '#4C4EC7',
   },
   progressLabelInactive: {
     color: '#9CA3AF',
   },
   serviceInfo: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     padding: 16,
     marginHorizontal: 20,
     marginVertical: 10,
@@ -662,7 +671,7 @@ const styles = StyleSheet.create({
   serviceTitle: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#1E293B',
+    color: '#042C57',
     marginBottom: 4,
   },
   serviceProvider: {
@@ -673,7 +682,7 @@ const styles = StyleSheet.create({
   servicePrice: {
     fontSize: 16,
     fontWeight: '500',
-    color: '#6C63FF',
+    color: '#4C4EC7',
   },
   stepsContainer: {
     flex: 1,
@@ -685,14 +694,10 @@ const styles = StyleSheet.create({
     width: '33.33%',
     paddingHorizontal: 20,
   },
-  stepContent: {
-    flexGrow: 1,
-    paddingBottom: 220,
-  },
   stepTitle: {
     fontSize: 20,
     fontWeight: '600',
-    color: '#1E293B',
+    color: '#042C57',
     marginBottom: 20,
     textAlign: 'center',
   },
@@ -710,7 +715,7 @@ const styles = StyleSheet.create({
   formLabel: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#374151',
+    color: '#042C57',
     marginBottom: 8,
   },
   formInput: {
@@ -720,8 +725,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 12,
     fontSize: 16,
-    backgroundColor: '#FFFFFF',
-    color: '#1F2937',
+    backgroundColor: '#FFFFF0',
+    color: '#042C57',
   },
   textArea: {
     height: 100,
@@ -736,7 +741,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     paddingHorizontal: 20,
     paddingVertical: 16,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderTopWidth: 1,
     borderTopColor: '#E5E7EB',
     gap: 12,
@@ -758,7 +763,7 @@ const styles = StyleSheet.create({
     flex: 2,
     paddingVertical: 12,
     borderRadius: 8,
-    backgroundColor: '#6C63FF',
+    backgroundColor: '#4C4EC7',
     alignItems: 'center',
   },
   nextButtonFull: {
@@ -778,7 +783,7 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#F8F9FA',
+    backgroundColor: '#FFFFF0',
     padding: 24,
   },
   wrapper: {
@@ -789,7 +794,7 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 16,
-    color: '#6C63FF',
+    color: '#4C4EC7',
     marginTop: 16,
     fontWeight: '500',
   },
@@ -801,7 +806,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   locationButton: {
-    backgroundColor: '#6C63FF',
+    backgroundColor: '#4C4EC7',
     borderRadius: 10,
     padding: 12,
     alignItems: 'center',
@@ -813,7 +818,7 @@ const styles = StyleSheet.create({
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
   },
   modalHeader: {
     flexDirection: 'row',
@@ -822,14 +827,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: Platform.OS === 'ios' ? 60 : 40,
     paddingBottom: 16,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: '#FFFFF0',
     borderBottomWidth: 1,
     borderBottomColor: '#E5E7EB',
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#1E293B',
+    color: '#042C57',
   },
   modalBody: {
     flex: 1,
@@ -841,21 +846,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFF0',
     marginBottom: 20,
   },
   searchInput: {
     flex: 1,
     marginLeft: 10,
     fontSize: 16,
-    color: '#1F2937',
+    color: '#042C57',
   },
   mapPreview: {
     flex: 1,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E5E7EB',
-    backgroundColor: '#F8FAFC',
+    backgroundColor: '#FFFFF0',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -871,7 +876,7 @@ const styles = StyleSheet.create({
     paddingVertical: 16,
     borderTopWidth: 1,
     borderTopColor: '#E5E7EB',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     gap: 12,
   },
   cancelButton: {
@@ -880,10 +885,10 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: '#FFFFF0',
   },
   cancelButtonText: {
-    color: '#374151',
+    color: '#042C57',
     fontSize: 16,
     fontWeight: '600',
   },
@@ -893,7 +898,7 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#6C63FF',
+    backgroundColor: '#4C4EC7',
   },
   confirmButtonText: {
     color: '#FFFFFF',

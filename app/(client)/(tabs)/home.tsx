@@ -1,13 +1,12 @@
 import { useApp } from '@/src/context/AppContext';
 import { useAuth } from '@/src/context/AuthContext';
 import { useRouter } from 'expo-router';
+import { FEATURES_HOME_HREF } from '@/src/components/client/features/FeaturePageLayout';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     Alert,
     Animated,
     Dimensions,
-    FlatList,
-    Modal,
     RefreshControl,
     ScrollView,
     StatusBar,
@@ -18,15 +17,15 @@ import {
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
-import { fetchArtists, fetchServices, fetchTickets } from '../../src/api';
-import { fetchArtistsFromFirebase } from '../../src/firebase/artistsService';
-import { fetchAllTickets } from '../../src/firebase/clientTicketsService';
-import { fetchMarketplaceServiceCountFromFirebase } from '../../src/firebase/fetchAllServices';
-import { searchMarketplace } from '../../src/firebase/marketplaceSearchService';
-import { useMarketplaceStore } from '../../stores/useMarketplaceStore';
-import { dummyTickets } from './tickets';
+import { fetchServices } from '../../../src/api';
+import { fetchArtistCountFromFirebase } from '../../../src/firebase/artistsService';
+import { fetchAllTickets } from '../../../src/firebase/clientTicketsService';
+import { fetchMarketplaceServiceCountFromFirebase } from '../../../src/firebase/fetchAllServices';
+import { searchMarketplace } from '../../../src/firebase/marketplaceSearchService';
+import { fetchHomeTicketData } from '../../../src/utils/homeTicketData';
+import { useMarketplaceStore } from '../../../stores/useMarketplaceStore';
 
-const { width, height } = Dimensions.get('window');
+const { width } = Dimensions.get('window');
 
 interface Service {
   id: string | number;
@@ -59,20 +58,13 @@ interface NavigationItem {
   badge?: boolean;
 }
 
-interface FeaturedService {
-  id: number;
-  title: string;
-  icon: string;
-}
-
-
-
 export default function EventApp() {
   const scrollViewRef = useRef<ScrollView>(null);
+  const homeMountedAtRef = useRef(Date.now());
+  const firstHomeContentLayoutLoggedRef = useRef(false);
+  const [homeContentVisible, setHomeContentVisible] = useState(false);
   const { user } = useAuth();
   const router = useRouter();
-  const [isPopupVisible, setPopupVisible] = useState(false);
-  const [popupContent, setPopupContent] = useState<'features' | 'services' | 'artists' | 'tickets'>('features');
   const [searchQuery, setSearchQuery] = useState('');
 
   const artists = [
@@ -102,9 +94,9 @@ export default function EventApp() {
     }
   ];
 
-  const [realArtists, setRealArtists] = useState<Artist[]>([]);
+  const [realArtistCount, setRealArtistCount] = useState(0);
   const [realTickets, setRealTickets] = useState<any[]>([]);
-  const [eventCount, setEventCount] = useState<number>(dummyTickets.length);
+  const [eventCount, setEventCount] = useState<number>(0);
   const [artistCount, setArtistCount] = useState<number>(artists.length);
   const [realServices, setRealServices] = useState<Service[]>([]);
   const [topTickets, setTopTickets] = useState<any[]>([]);
@@ -123,12 +115,6 @@ export default function EventApp() {
     wiggle: new Animated.Value(0),
     pulse: new Animated.Value(1),
   }));
-
-  // Define functions first before using them in useMemo
-  const handleShowPopup = (content: 'features' | 'services' | 'artists' | 'tickets') => {
-    setPopupContent(content);
-    setPopupVisible(true);
-  };
 
   const matchingHomeServices = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -150,15 +136,14 @@ export default function EventApp() {
   }, [homeSearchServices, searchQuery]);
 
   // Navigation items with proper hooks
-  const navigationItems = useMemo(() => [
+  const navigationItems = useMemo<NavigationItem[]>(() => [
     {
       id: 'features',
       title: 'Features',
       subtitle: 'Explore all',
       icon: 'grid',
       colors: ['#4c4ec7', '#4c4ec7'] as [string, string],
-      onPress: () => handleShowPopup('features'),
-      badge: true,
+      onPress: () => router.navigate(FEATURES_HOME_HREF),
     },
     {
       id: 'events',
@@ -166,7 +151,7 @@ export default function EventApp() {
       subtitle: 'Discover amazing',
       icon: 'calendar',
       colors: ['#4c4ec7', '#4c4ec7'] as [string, string],
-      onPress: () => router.push('/(client)/search'),
+      onPress: () => router.navigate('/(client)/(tabs)/search'),
     },
     {
       id: 'artists',
@@ -188,7 +173,7 @@ export default function EventApp() {
       subtitle: 'Book now',
       icon: 'tag',
       colors: ['#4c4ec7', '#4c4ec7'] as [string, string],
-      onPress: () => router.push('/(client)/tickets'),
+      onPress: () => router.navigate('/(client)/(tabs)/tickets'),
     },
   ], [router]);
 
@@ -370,7 +355,7 @@ export default function EventApp() {
 
   const renderServiceCard = (service: any, index: number) => {
     const transformedService = transformServiceData(service);
-    const gradientIndex = index % 6;
+    const gradientIndex = index % 2;
     return (
       <TouchableOpacity
         key={service.id}
@@ -379,7 +364,7 @@ export default function EventApp() {
         activeOpacity={0.95}
       >
         <View style={styles.serviceCardHeader}>
-          <View style={[styles.serviceImageContainer, { backgroundColor: ['#667eea','#f093fb','#4facfe','#43e97b','#fa709a','#a8edea'][gradientIndex] }]}> 
+          <View style={[styles.serviceImageContainer, { backgroundColor: ['#4C4EC7', '#042C57'][gradientIndex] }]}>
             {transformedService.image && typeof transformedService.image === 'string' && transformedService.image.startsWith('http') ? (
               <View style={{ width: '100%', height: '100%', borderRadius: 20, overflow: 'hidden' }}>
                 <Animated.Image
@@ -399,7 +384,7 @@ export default function EventApp() {
           </View>
           <View style={styles.serviceAvailabilityBadge}>
             <View style={[styles.availabilityDot, {
-              backgroundColor: service.available === 'Available' ? '#10b981' : '#f59e0b'
+              backgroundColor: service.available === 'Available' ? '#04F188' : '#f59e0b'
             }]} />
             <Text style={styles.availabilityText}>{service.available}</Text>
           </View>
@@ -427,8 +412,7 @@ export default function EventApp() {
 
   // Enhanced artist card renderer
   const renderArtistCard = (artist: Artist, index: number) => {
-    const gradientIndex = index % 6;
-    const COLORS = ['#667eea','#f093fb','#4facfe','#43e97b','#fa709a','#a8edea'];
+    const gradientIndex = index % 2;
 
     return (
 <TouchableOpacity
@@ -448,13 +432,15 @@ export default function EventApp() {
 }}
 >
         <View style={styles.artistCardHeader}>
-          <View style={[styles.artistImageContainer, { backgroundColor: ['#667eea','#f093fb','#4facfe','#43e97b','#fa709a','#a8edea'][gradientIndex] }]}>
+          <View style={[styles.artistImageContainer, { backgroundColor: ['#4C4EC7', '#042C57'][gradientIndex] }]}>
             <Icon name="user" size={24} color="#ffffff" />
             <View style={styles.artistCardOverlay} />
           </View>
           <View style={styles.artistRatingBadge}>
             <Icon name="star" size={12} color="#f59e0b" />
-            <Text style={styles.artistRatingText}>{artist.rating}</Text>
+            <Text style={styles.artistRatingText}>
+              {Number(artist.rating) > 0 ? Number(artist.rating).toFixed(1) : "New"}
+            </Text>
           </View>
         </View>
 
@@ -479,9 +465,6 @@ export default function EventApp() {
 
   // Enhanced ticket card renderer
   const renderTicketCard = (ticket: any, index: number) => {
-    const gradientIndex = index % 6;
-    const COLORS = ['#667eea','#f093fb','#4facfe','#43e97b','#fa709a','#a8edea'];
-
     return (
       <TouchableOpacity
         key={ticket.id}
@@ -491,7 +474,7 @@ export default function EventApp() {
       >
         <View style={[
           styles.trendingImageContainer,
-          { backgroundColor: ['#667eea','#f093fb','#4facfe','#43e97b','#fa709a','#a8edea'][index % 6] }
+          { backgroundColor: ['#4C4EC7', '#042C57'][index % 2] }
         ]}>
           <Icon name="calendar" size={24} color="#ffffff" />
           <View style={styles.trendingCardOverlay} />
@@ -510,107 +493,112 @@ export default function EventApp() {
     );
   };
 
-  // Fetch real artists and tickets when popup opens
-  useEffect(() => {
-    if (isPopupVisible && popupContent === 'artists') {
-      fetchArtistsFromFirebase()
-        .then((firebaseArtists) => {
-          // Ensure all required fields exist for Artist type
-          const mapped = firebaseArtists.map((a: any, i: number) => ({
-            id: a.id ?? i,
-            name: a.name ?? '',
-            description: a.description ?? '',
-            specialty: a.specialty ?? '',
-            rating: a.rating ?? 0,
-            image: a.image ?? '',
-          }));
-          setRealArtists(mapped);
-        })
-        .catch(() => fetchArtists().then((fallbackArtists) => {
-          const mapped = fallbackArtists.map((a: any, i: number) => ({
-            id: a.id ?? i,
-            name: a.name ?? '',
-            description: a.description ?? '',
-            specialty: a.specialty ?? '',
-            rating: a.rating ?? 0,
-            image: a.image ?? '',
-          }));
-          setRealArtists(mapped);
-        }));
-    }
-    if (isPopupVisible && popupContent === 'tickets') {
-      fetchTickets().then(setRealTickets);
-    }
-  }, [isPopupVisible, popupContent]);
-
-  // Load counts from real Firebase data once on mount
-  useEffect(() => {
-    fetchAllTickets()
-      .then((tickets) => {
-        setRealTickets(tickets);
-        setEventCount(tickets.length);
-      })
-      .catch((error) => {
-        console.error('Error fetching all tickets for event count:', error);
-        setEventCount(dummyTickets.length);
+  const handleFirstHomeContentLayout = () => {
+    if (firstHomeContentLayoutLoggedRef.current) return;
+    firstHomeContentLayoutLoggedRef.current = true;
+    if (__DEV__) {
+      console.info('Home first KPI laid out', {
+        durationMs: Date.now() - homeMountedAtRef.current,
+        eventCount,
+        artistCount,
+        serviceCount,
       });
+    }
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => setHomeContentVisible(true));
+    });
+  };
 
-    fetchArtistsFromFirebase()
-      .then((firebaseArtists) => {
-        const mapped = firebaseArtists.map((a: any, i: number) => ({
-          id: a.id ?? i,
-          name: a.name ?? '',
-          description: a.description ?? '',
-          specialty: a.specialty ?? '',
-          rating: a.rating ?? 0,
-          image: a.image ?? '',
-        }));
-        setRealArtists(mapped);
-        setArtistCount(mapped.length || savedArtists.length || artists.length);
-      })
-      .catch(() => fetchArtists().then((fallbackArtists) => {
-        const mapped = fallbackArtists.map((a: any, i: number) => ({
-          id: a.id ?? i,
-          name: a.name ?? '',
-          description: a.description ?? '',
-          specialty: a.specialty ?? '',
-          rating: a.rating ?? 0,
-          image: a.image ?? '',
-        }));
-        setRealArtists(mapped);
-        setArtistCount(mapped.length || savedArtists.length || artists.length);
-      }));
+  useEffect(() => {
+    if (__DEV__) console.info('Home mounted');
   }, []);
 
   useEffect(() => {
+    if (!homeContentVisible) return;
+    let cancelled = false;
+    const fetchStartedAt = Date.now();
+    if (__DEV__) {
+      console.info('Home ticket fetch started', {
+        durationSinceMountMs: fetchStartedAt - homeMountedAtRef.current,
+      });
+    }
+
+    void fetchHomeTicketData(fetchAllTickets)
+      .then(({ tickets, eventCount: ticketCount, topTickets: trendingTickets }) => {
+        if (__DEV__) {
+          console.info('Home ticket fetch completed', {
+            durationMs: Date.now() - fetchStartedAt,
+            ticketCount: tickets.length,
+          });
+        }
+        if (cancelled) return;
+        setRealTickets(tickets);
+        setEventCount(ticketCount);
+        setTopTickets(trendingTickets);
+      })
+      .catch((error) => {
+        console.error('Error fetching Home tickets:', error);
+        if (!cancelled) {
+          setRealTickets([]);
+          setEventCount(0);
+          setTopTickets([]);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [homeContentVisible]);
+
+  useEffect(() => {
+    if (!homeContentVisible) return;
+    let cancelled = false;
+    const deferredRequestsStartedAt = Date.now();
+    if (__DEV__) {
+      console.info('Home deferred data requests started', {
+        durationSinceMountMs: deferredRequestsStartedAt - homeMountedAtRef.current,
+      });
+    }
+
+    const artistCountStartedAt = Date.now();
+    fetchArtistCountFromFirebase()
+      .then((count) => {
+        if (__DEV__) {
+          console.info('Home artist count completed', {
+            durationMs: Date.now() - artistCountStartedAt,
+            artistCount: count,
+          });
+        }
+        if (!cancelled) setRealArtistCount(count);
+      })
+      .catch((error) => {
+        console.error('Error fetching Firebase artist count:', error);
+      });
+
+    const serviceCountStartedAt = Date.now();
     fetchMarketplaceServiceCountFromFirebase()
-      .then(setServiceCount)
+      .then((count) => {
+        if (__DEV__) {
+          console.info('Home service count completed', {
+            durationMs: Date.now() - serviceCountStartedAt,
+            serviceCount: count,
+          });
+        }
+        if (!cancelled) setServiceCount(count);
+      })
       .catch((error) => {
         console.error('Error fetching Firebase marketplace service count:', error);
       });
-  }, [setServiceCount]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [homeContentVisible, setServiceCount]);
 
   useEffect(() => {
     const savedCount = getSavedArtists().length;
-    setArtistCount(savedCount > 0 ? savedCount : (realArtists.length || artists.length));
-  }, [savedArtists, realArtists.length, getSavedArtists, artists.length]);
-
-  // Fetch top tickets for Trending Now
-  useEffect(() => {
-    fetchAllTickets().then((tickets) => {
-      // Sort by availableTickets (if exists), fallback to createdAt or id
-      const sorted = [...tickets].sort((a: any, b: any) => {
-        if (typeof b.availableTickets === 'number' && typeof a.availableTickets === 'number') {
-          return b.availableTickets - a.availableTickets;
-        }
-        if (b.createdAt && a.createdAt) {
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-        }
-        return (Number(b.id) || 0) - (Number(a.id) || 0);
-      });
-      setTopTickets(sorted.slice(0, 8));
-    });
-  }, []);
+    setArtistCount(savedCount > 0 ? savedCount : (realArtistCount || artists.length));
+  }, [savedArtists, realArtistCount, getSavedArtists, artists.length]);
 
   // Load only matching service summaries when the Home search is used.
   useEffect(() => {
@@ -643,28 +631,45 @@ export default function EventApp() {
     };
   }, [searchQuery]);
 
-  // 2. Fetch real services from the marketplace API
+  // Load nonessential service cards only after the Home content has appeared.
   useEffect(() => {
+    if (!homeContentVisible) return;
+    let cancelled = false;
+    const fetchStartedAt = Date.now();
+    if (__DEV__) {
+      console.info('Home service fetch started', {
+        durationSinceMountMs: fetchStartedAt - homeMountedAtRef.current,
+      });
+    }
     fetchServices()
       .then(services => {
-        if (Array.isArray(services)) {
+        if (__DEV__) {
+          console.info('Home service fetch completed', {
+            durationMs: Date.now() - fetchStartedAt,
+            serviceCount: Array.isArray(services) ? services.length : 0,
+          });
+        }
+        if (!cancelled && Array.isArray(services)) {
           // Shuffle services for randomness
           const shuffled = services.sort(() => 0.5 - Math.random());
           setRealServices(shuffled);
-        } else {
+        } else if (!cancelled) {
           console.error('Services is not an array:', services);
           setRealServices([]);
         }
       })
       .catch(error => {
         console.error('Error fetching services:', error);
-        setRealServices([]);
+        if (!cancelled) setRealServices([]);
       });
-  }, []);
+    return () => {
+      cancelled = true;
+    };
+  }, [homeContentVisible]);
 
   const onRefresh = async () => {
     setRefreshing(true);
-    fetchMarketplaceServiceCountFromFirebase()
+    void fetchMarketplaceServiceCountFromFirebase()
       .then(setServiceCount)
       .catch((error) => {
         console.error('Error refreshing Firebase marketplace service count:', error);
@@ -689,116 +694,16 @@ export default function EventApp() {
         });
         setTopTickets(sorted.slice(0, 8));
       }
-      const firebaseArtists = await fetchArtistsFromFirebase();
-      const mapped = firebaseArtists.map((a: any, i: number) => ({
-        id: a.id ?? i, name: a.name ?? '', description: a.description ?? '',
-        specialty: a.specialty ?? '', rating: a.rating ?? 0, image: a.image ?? '',
-      }));
-      setRealArtists(mapped);
-      setArtistCount(mapped.length);
-    } catch { /* ignore refresh errors */ }
-    setRefreshing(false);
-  };
-
-  const handleFeatureNavigation = (featureTitle: string) => {
-    setPopupVisible(false); // Close the popup first
-    
-    switch (featureTitle) {
-      case 'Become Provider':
-        Alert.alert('Coming Soon', 'The provider program will be available soon.');
-        break;
-      case 'Services':
-        router.push('/(client)/(hidden)/features/services');
-        break;
-      case 'Help & Support':
-        router.push('/(client)/(hidden)/features/help-support');
-        break;
-      case 'About Us':
-        router.push('/(client)/(hidden)/features/about-us');
-        break;
-      default:
-        break;
-    }
-  };
-
-  // Enhanced popup content renderer
-  const renderPopupContent = () => {
-    switch (popupContent) {
-      case 'features':
-        return (
-          <View style={styles.enhancedPopupContent}>
-            <View style={styles.popupTitleContainer}>
-              <Text style={styles.enhancedPopupTitle}>Discover Features</Text>
-              <Text style={styles.popupSubtitle}>Everything you need for perfect events</Text>
-            </View>
-            <View style={styles.enhancedFeaturesGrid}>
-              {featuredServices.map((item, index) => (
-                <TouchableOpacity 
-                  key={item.id} 
-                  style={styles.enhancedFeatureItem}
-                  onPress={() => handleFeatureNavigation(item.title)}
-                >
-                  <View style={[styles.enhancedFeatureIcon, {
-                    backgroundColor: ['#667eea','#f093fb','#4facfe','#43e97b','#fa709a','#a8edea'][index % 6],
-                  }]}>
-                    <Icon name={item.icon} size={24} color="#fff" />
-                  </View>
-                  <Text style={styles.enhancedFeatureTitle}>{item.title}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        );
-      case 'services':
-        return (
-          <View style={styles.enhancedPopupContent}>
-            <View style={styles.popupTitleContainer}>
-              <Text style={styles.enhancedPopupTitle}>Premium Services</Text>
-              <Text style={styles.popupSubtitle}>Professional services for your events</Text>
-            </View>
-            <FlatList
-              data={realServices}
-              renderItem={({ item, index }) => renderServiceCard(item, index)}
-              keyExtractor={item => item.id.toString()}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.enhancedPopupList}
-            />
-          </View>
-        );
-      case 'tickets':
-        return (
-          <View style={styles.enhancedPopupContent}>
-            <View style={styles.popupTitleContainer}>
-              <Text style={styles.enhancedPopupTitle}>Event Tickets</Text>
-              <Text style={styles.popupSubtitle}>Book your spot at amazing events</Text>
-            </View>
-            <FlatList
-              data={realTickets}
-              renderItem={({ item, index }) => renderTicketCard(item, index)}
-              keyExtractor={item => item.id.toString()}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.enhancedPopupList}
-            />
-          </View>
-        );
-      case 'artists':
-        return (
-          <View style={styles.enhancedPopupContent}>
-            <View style={styles.popupTitleContainer}>
-              <Text style={styles.enhancedPopupTitle}>Featured Artists</Text>
-              <Text style={styles.popupSubtitle}>Connect with talented professionals</Text>
-            </View>
-            <FlatList
-              data={realArtists}
-              renderItem={({ item, index }) => renderArtistCard(item, index)}
-              keyExtractor={item => item.id.toString()}
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.enhancedPopupList}
-            />
-          </View>
-        );
-      default:
-        return null;
+      try {
+        const artistCount = await fetchArtistCountFromFirebase();
+        setRealArtistCount(artistCount);
+      } catch (error) {
+        console.error('Error refreshing Firebase artist count:', error);
+      }
+    } catch (error) {
+      console.error('Error refreshing Home data:', error);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -814,23 +719,15 @@ export default function EventApp() {
     return `Good ${getTimeOfDay()}${user?.name ? `, ${user.name.split(' ')[0]}` : ''}!`;
   };
 
-  const featuredServices: FeaturedService[] = [
-
-    { id: 7, title: 'Become Provider', icon: 'user' },
-    { id: 8, title: 'Services', icon: 'grid' },
-    { id: 10, title: 'Help & Support', icon: 'help-circle' },
-    { id: 11, title: 'About Us', icon: 'heart' }
-  ];
-
   return (
     <ScrollView
       ref={scrollViewRef}
       style={styles.container}
       showsVerticalScrollIndicator={true}
       contentContainerStyle={{ flexGrow: 1 }}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4f46e5']} tintColor="#4f46e5" />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4C4EC7']} tintColor="#4C4EC7" />}
     >
-      <StatusBar barStyle="dark-content" backgroundColor="#ffffff" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
       <View style={{ flex: 1, paddingBottom: 20 }}>
         {/* Enhanced Header Section */}
         <View style={styles.enhancedHeader}>
@@ -891,7 +788,7 @@ export default function EventApp() {
           } : null]}>
           <View style={styles.enhancedNavigationSection}>
             {/* Quick Stats */}
-            <View style={styles.quickStats}>
+            <View style={styles.quickStats} onLayout={handleFirstHomeContentLayout}>
             <View style={styles.statItem}>
               <Text style={styles.statNumber}>{eventCount}</Text>
               <Text style={styles.statLabel}>Events</Text>
@@ -990,28 +887,6 @@ export default function EventApp() {
           </View>
         </View>
 
-        {/* Enhanced Popup Modal */}
-        <Modal
-          animationType="slide"
-          transparent={true}
-          visible={isPopupVisible}
-          onRequestClose={() => setPopupVisible(false)}
-        >
-          <View style={styles.enhancedModalOverlay}>
-            <View style={styles.enhancedModalContent}>
-              <View style={styles.enhancedModalHeader}>
-                <View style={styles.modalHandleBar} />
-                <TouchableOpacity
-                  style={styles.enhancedModalCloseButton}
-                  onPress={() => setPopupVisible(false)}
-                >
-                  <Icon name="x" size={24} color="#6b7280" />
-                </TouchableOpacity>
-              </View>
-              {renderPopupContent()}
-            </View>
-          </View>
-        </Modal>
       </View>
     </ScrollView>
   );
@@ -1020,7 +895,7 @@ export default function EventApp() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
   },
 
   // Enhanced Header Styles
@@ -1032,7 +907,7 @@ const styles = StyleSheet.create({
     paddingTop: 32,
     paddingBottom: 20,
     paddingHorizontal: 20,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderBottomLeftRadius: 32,
     borderBottomRightRadius: 32,
     zIndex: 10,
@@ -1061,13 +936,13 @@ const styles = StyleSheet.create({
   enhancedHeaderTitle: {
     fontSize: 28,
     fontWeight: '800',
-    color: '#0f172a',
+    color: '#042C57',
     letterSpacing: -0.5,
   },
   headerAccent: {
     width: 40,
     height: 4,
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#4C4EC7',
     borderRadius: 2,
     marginTop: 8,
   },
@@ -1081,10 +956,10 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#f1f5f9',
+    backgroundColor: '#FFFFF0',
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#4f46e5',
+    shadowColor: '#4C4EC7',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
@@ -1113,10 +988,10 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#e0e7ff',
+    backgroundColor: '#FFFFF0',
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#4f46e5',
+    shadowColor: '#4C4EC7',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.15,
     shadowRadius: 6,
@@ -1126,7 +1001,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#e0e7ff',
+    backgroundColor: '#FFFFF0',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1143,7 +1018,7 @@ const styles = StyleSheet.create({
     height: 46,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 0,
@@ -1165,7 +1040,7 @@ const styles = StyleSheet.create({
     includeFontPadding: false,
     fontSize: 15,
     lineHeight: 20,
-    color: '#0f172a',
+    color: '#042C57',
     fontWeight: '500',
     textAlignVertical: 'center',
     backgroundColor: 'transparent',
@@ -1180,7 +1055,7 @@ const styles = StyleSheet.create({
     width: '100%',
     marginTop: 8,
     alignSelf: 'center',
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderWidth: 1,
     borderColor: '#e2e8f0',
     borderRadius: 14,
@@ -1202,7 +1077,7 @@ const styles = StyleSheet.create({
     marginRight: 12,
   },
   homeSearchResultTitle: {
-    color: '#0f172a',
+    color: '#042C57',
     fontSize: 14,
     fontWeight: '600',
   },
@@ -1225,7 +1100,7 @@ const styles = StyleSheet.create({
   },
   enhancedNavigationSection: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
     paddingTop: 24,
@@ -1251,7 +1126,7 @@ const styles = StyleSheet.create({
   statNumber: {
     fontSize: 24,
     fontWeight: '800',
-    color: '#4f46e5',
+    color: '#4C4EC7',
     marginBottom: 4,
   },
   statLabel: {
@@ -1385,7 +1260,7 @@ const styles = StyleSheet.create({
   // Content Container
   contentContainer: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
   },
@@ -1402,7 +1277,7 @@ const styles = StyleSheet.create({
   enhancedSectionTitle: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#0f172a',
+    color: '#042C57',
     marginBottom: 16,
     letterSpacing: -0.3,
   },
@@ -1427,9 +1302,9 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(79, 70, 229, 0.1)',
   },
   enhancedCategoryButtonActive: {
-    backgroundColor: '#4f46e5',
-    borderColor: '#4f46e5',
-    shadowColor: '#4f46e5',
+    backgroundColor: '#4C4EC7',
+    borderColor: '#4C4EC7',
+    shadowColor: '#4C4EC7',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
@@ -1439,7 +1314,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   enhancedCategoryButtonText: {
-    color: '#4f46e5',
+    color: '#4C4EC7',
     fontSize: 14,
     fontWeight: '600',
   },
@@ -1464,7 +1339,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   seeAllText: {
-    color: '#4f46e5',
+    color: '#4C4EC7',
     fontSize: 14,
     fontWeight: '600',
   },
@@ -1479,7 +1354,7 @@ const styles = StyleSheet.create({
   enhancedTrendingCard: {
     width: 180,
     borderRadius: 20,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     marginRight: 16,
     shadowColor: '#64748b',
     shadowOffset: { width: 0, height: 4 },
@@ -1508,7 +1383,7 @@ const styles = StyleSheet.create({
   enhancedTrendingTitle: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#042C57',
     marginBottom: 8,
     lineHeight: 20,
   },
@@ -1531,7 +1406,7 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-start',
   },
   trendingPriceText: {
-    color: '#4f46e5',
+    color: '#4C4EC7',
     fontSize: 14,
     fontWeight: '700',
   },
@@ -1543,7 +1418,7 @@ const styles = StyleSheet.create({
 
   // Enhanced Event Cards
   enhancedEventCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 24,
     marginBottom: 20,
     shadowColor: '#64748b',
@@ -1578,7 +1453,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 16,
     right: 16,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     paddingVertical: 8,
     paddingHorizontal: 12,
     borderRadius: 12,
@@ -1592,7 +1467,7 @@ const styles = StyleSheet.create({
   eventDateText: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#4f46e5',
+    color: '#4C4EC7',
     lineHeight: 16,
   },
   eventMonthText: {
@@ -1613,7 +1488,7 @@ const styles = StyleSheet.create({
   enhancedEventTitle: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#0f172a',
+    color: '#042C57',
     flex: 1,
     marginRight: 12,
     lineHeight: 26,
@@ -1626,7 +1501,7 @@ const styles = StyleSheet.create({
   },
   eventCategoryText: {
     fontSize: 12,
-    color: '#4f46e5',
+    color: '#4C4EC7',
     fontWeight: '600',
   },
   enhancedEventDescription: {
@@ -1653,7 +1528,7 @@ const styles = StyleSheet.create({
   locationIconContainer: {
     width: 24,
     height: 24,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1675,16 +1550,16 @@ const styles = StyleSheet.create({
   enhancedEventPrice: {
     fontSize: 18,
     fontWeight: '800',
-    color: '#4f46e5',
+    color: '#4C4EC7',
   },
   enhancedBuyButton: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#4C4EC7',
     borderRadius: 16,
     paddingVertical: 16,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#4f46e5',
+    shadowColor: '#4C4EC7',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,
@@ -1702,7 +1577,7 @@ const styles = StyleSheet.create({
 
   // Enhanced Service Cards
   enhancedServiceCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 20,
     marginBottom: 16,
     shadowColor: '#64748b',
@@ -1733,7 +1608,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     right: 12,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     paddingVertical: 6,
     paddingHorizontal: 12,
     borderRadius: 12,
@@ -1744,7 +1619,7 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   servicePriceText: {
-    color: '#4f46e5',
+    color: '#4C4EC7',
     fontSize: 16,
     fontWeight: '800',
   },
@@ -1752,7 +1627,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     left: 12,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 12,
@@ -1781,7 +1656,7 @@ const styles = StyleSheet.create({
   enhancedServiceTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#042C57',
     marginBottom: 12,
   },
   serviceMetrics: {
@@ -1800,7 +1675,7 @@ const styles = StyleSheet.create({
 
   // Enhanced Artist Cards
   enhancedArtistCard: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 20,
     marginBottom: 16,
     shadowColor: '#64748b',
@@ -1831,7 +1706,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 12,
     right: 12,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 12,
@@ -1845,7 +1720,7 @@ const styles = StyleSheet.create({
   },
   artistRatingText: {
     fontSize: 14,
-    color: '#0f172a',
+    color: '#042C57',
     marginLeft: 4,
     fontWeight: '700',
   },
@@ -1861,7 +1736,7 @@ const styles = StyleSheet.create({
   enhancedArtistName: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#0f172a',
+    color: '#042C57',
     flex: 1,
     marginRight: 12,
   },
@@ -1873,7 +1748,7 @@ const styles = StyleSheet.create({
   },
   artistSpecialtyText: {
     fontSize: 12,
-    color: '#4f46e5',
+    color: '#4C4EC7',
     fontWeight: '600',
   },
   enhancedArtistDescription: {
@@ -1884,13 +1759,13 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   enhancedContactButton: {
-    backgroundColor: '#4f46e5',
+    backgroundColor: '#4C4EC7',
     borderRadius: 12,
     paddingVertical: 12,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#4f46e5',
+    shadowColor: '#4C4EC7',
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.3,
     shadowRadius: 6,
@@ -1903,103 +1778,6 @@ const styles = StyleSheet.create({
     color: '#ffffff',
     fontSize: 16,
     fontWeight: '600',
-  },
-
-  // Enhanced Modal Styles
-  enhancedModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'flex-end',
-  },
-  enhancedModalContent: {
-    backgroundColor: '#f8fafc',
-    borderTopLeftRadius: 32,
-    borderTopRightRadius: 32,
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-    maxHeight: height * 0.85,
-  },
-  enhancedModalHeader: {
-    alignItems: 'center',
-    paddingVertical: 16,
-    position: 'relative',
-  },
-  modalHandleBar: {
-    width: 48,
-   
-    borderRadius: 20,
-    shadowColor: '#64748b',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  enhancedModalCloseButton: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    padding: 8,
-    zIndex: 2,
-  },
-
-  // Enhanced Popup Content
-  enhancedPopupContent: {
-    padding: 16,
-    backgroundColor: 'transparent',
-  },
-  popupTitleContainer: {
-    marginBottom: 16,
-    alignItems: 'center',
-  },
-  enhancedPopupTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#0f172a',
-    marginBottom: 4,
-    textAlign: 'center',
-  },
-  popupSubtitle: {
-    fontSize: 14,
-    color: '#64748b',
-    fontWeight: '500',
-    textAlign: 'center',
-    marginBottom: 12,
-  },
-  enhancedPopupList: {
-    paddingBottom: 40,
-  },
-
-  // Enhanced Features Grid
-  enhancedFeaturesGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    paddingBottom: 20,
-  },
-  enhancedFeatureItem: {
-    width: '48%',
-    alignItems: 'center',
-    marginBottom: 24,
-  },
-  enhancedFeatureIcon: {
-    width: 64,
-    height: 64,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
-          shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  // Add enhancedFeatureTitle style (fix typo, was enhancedFeatureText before)
-  enhancedFeatureTitle: {
-    fontSize: 14,
-    color: '#0f172a',
-    fontWeight: '600',
-    textAlign: 'center',
   },
 
 });

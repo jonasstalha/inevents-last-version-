@@ -42,7 +42,7 @@ const TicketCategorySelector: React.FC<TicketCategorySelectorProps> = ({
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="small" color={Theme.colors.primary || '#667eea'} />
+        <ActivityIndicator size="small" color={Theme.colors.primary || '#4C4EC7'} />
         <Text style={styles.loadingText}>Loading categories...</Text>
       </View>
     );
@@ -81,7 +81,7 @@ const TicketCategorySelector: React.FC<TicketCategorySelectorProps> = ({
               <Ionicons
                 name={category.icon as any}
                 size={20}
-                color={selectedCategoryId === category.id ? '#fff' : Theme.colors.primary || '#667eea'}
+                color={selectedCategoryId === category.id ? '#fff' : Theme.colors.primary || '#4C4EC7'}
               />
             </View>
             <Text style={[
@@ -105,7 +105,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '500',
     marginBottom: 6,
-    color: '#374151',
+    color: '#042C57',
   },
   categoriesContainer: {
     paddingVertical: 8,
@@ -120,7 +120,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 20,
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#FFFFF0',
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 4,
@@ -128,8 +128,8 @@ const styles = StyleSheet.create({
     borderColor: '#e5e7eb',
   },
   selectedIconContainer: {
-    backgroundColor: Theme.colors.primary || '#667eea',
-    borderColor: Theme.colors.primary || '#667eea',
+    backgroundColor: Theme.colors.primary || '#4C4EC7',
+    borderColor: Theme.colors.primary || '#4C4EC7',
   },
   categoryName: {
     fontSize: 12,
@@ -141,7 +141,7 @@ const styles = StyleSheet.create({
     transform: [{ scale: 1.05 }],
   },
   selectedCategoryName: {
-    color: Theme.colors.primary || '#667eea',
+    color: Theme.colors.primary || '#4C4EC7',
     fontWeight: '600',
   },
   loadingContainer: {

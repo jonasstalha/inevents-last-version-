@@ -43,7 +43,7 @@ const ServiceCategorySelector: React.FC<ServiceCategorySelectorProps> = ({
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="small" color={Theme.colors.primary || '#667eea'} />
+        <ActivityIndicator size="small" color={Theme.colors.primary || '#4C4EC7'} />
         <Text style={styles.loadingText}>Loading categories...</Text>
       </View>
     );
@@ -78,7 +78,7 @@ const ServiceCategorySelector: React.FC<ServiceCategorySelectorProps> = ({
             <Ionicons
               name={category.icon as any}
               size={22}
-              color={selectedCategoryId === category.id ? '#ffffff' : '#667eea'}
+              color={selectedCategoryId === category.id ? '#ffffff' : '#4C4EC7'}
             />
             <Text
               style={[
@@ -103,7 +103,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     marginBottom: 10,
-    color: '#374151',
+    color: '#042C57',
   },
   categoryList: {
     paddingVertical: 10,
@@ -112,7 +112,7 @@ const styles = StyleSheet.create({
   categoryButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
     paddingHorizontal: 15,
     paddingVertical: 10,
@@ -126,13 +126,13 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   selectedCategoryButton: {
-    backgroundColor: '#667eea',
-    borderColor: '#667eea',
+    backgroundColor: '#4C4EC7',
+    borderColor: '#4C4EC7',
   },
   categoryText: {
     marginLeft: 8,
     fontWeight: '500',
-    color: '#374151',
+    color: '#042C57',
   },
   selectedCategoryText: {
     color: '#ffffff',

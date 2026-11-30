@@ -21,11 +21,11 @@ import Animated, {
   useAnimatedScrollHandler,
   useSharedValue
 } from 'react-native-reanimated';
-import { fetchAllTickets } from '../../src/firebase/clientTicketsService';
-const ticket1 = require('../../assets/images/first.jpeg');
-const ticket2 = require('../../assets/images/fourth.jpeg');
-const ticket3 = require('../../assets/images/secend.jpg');
-const ticket4 = require('../../assets/images/third.jpg');
+import { fetchAllTickets } from '../../../src/firebase/clientTicketsService';
+const ticket1 = require('../../../assets/images/first.jpeg');
+const ticket2 = require('../../../assets/images/fourth.jpeg');
+const ticket3 = require('../../../assets/images/secend.jpg');
+const ticket4 = require('../../../assets/images/third.jpg');
 
 
 const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
@@ -352,12 +352,12 @@ const TicketsScreen = () => {
           
           <View style={styles.infoRow}>
             <View style={styles.ticketMeta}>
-              <MaterialCommunityIcons name="map-marker" size={16} color="#6C63FF" />
+              <MaterialCommunityIcons name="map-marker" size={16} color="#4C4EC7" />
               <Text style={styles.ticketLocation}>{item.venue}, {item.city}</Text>
             </View>
             
             <View style={styles.ticketMeta}>
-              <Ionicons name="calendar-outline" size={16} color="#6C63FF" />
+              <Ionicons name="calendar-outline" size={16} color="#4C4EC7" />
               <Text style={styles.ticketDate}>{formatDate(item.date)}</Text>
             </View>
           </View>
@@ -407,7 +407,7 @@ const TicketsScreen = () => {
       <Ionicons
         name={item.icon as any}
         size={18}
-        color={selectedCategory === item.id ? '#FFFFFF' : '#6C63FF'}
+        color={selectedCategory === item.id ? '#FFFFFF' : '#4C4EC7'}
       />
       <Text
         style={[
@@ -422,10 +422,10 @@ const TicketsScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F8F9FA" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
       
       <View style={styles.underDevelopmentContainer}>
-        <Ionicons name="construct-outline" size={80} color="#6C63FF" />
+        <Ionicons name="construct-outline" size={80} color="#4C4EC7" />
         <Text style={styles.underDevelopmentTitle}>Page Under Development</Text>
         <Text style={styles.underDevelopmentText}>This feature is currently being built. Check back soon!</Text>
       </View>
@@ -659,12 +659,12 @@ const PlaceholderComponent = () => {
           
           <View style={styles.infoRow}>
             <View style={styles.ticketMeta}>
-              <MaterialCommunityIcons name="map-marker" size={16} color="#6C63FF" />
+              <MaterialCommunityIcons name="map-marker" size={16} color="#4C4EC7" />
               <Text style={styles.ticketLocation}>{item.venue}, {item.city}</Text>
             </View>
             
             <View style={styles.ticketMeta}>
-              <Ionicons name="calendar-outline" size={16} color="#6C63FF" />
+              <Ionicons name="calendar-outline" size={16} color="#4C4EC7" />
               <Text style={styles.ticketDate}>{formatDate(item.date)}</Text>
             </View>
           </View>
@@ -714,7 +714,7 @@ const PlaceholderComponent = () => {
       <Ionicons
         name={item.icon as any}
         size={18}
-        color={selectedCategory === item.id ? '#FFFFFF' : '#6C63FF'}
+        color={selectedCategory === item.id ? '#FFFFFF' : '#4C4EC7'}
       />
       <Text
         style={[
@@ -730,7 +730,7 @@ const PlaceholderComponent = () => {
   if (loading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#6C63FF" />
+        <ActivityIndicator size="large" color="#4C4EC7" />
         <Text style={styles.loadingText}>Loading amazing events...</Text>
       </View>
     );
@@ -738,7 +738,7 @@ const PlaceholderComponent = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#F8F9FA" />
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
       
       <Animated.ScrollView
         showsVerticalScrollIndicator={false}
@@ -746,7 +746,7 @@ const PlaceholderComponent = () => {
         onScroll={scrollHandler}
         scrollEventThrottle={16}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6C63FF" />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#4C4EC7" />
         }
       >
         <View style={styles.header}>
@@ -756,7 +756,7 @@ const PlaceholderComponent = () => {
         </View>
 
         <View style={styles.searchContainer}>
-          <Ionicons name="search" size={20} color="#6C63FF" style={styles.searchIcon} />
+          <Ionicons name="search" size={20} color="#4C4EC7" style={styles.searchIcon} />
           <TextInput
             style={styles.searchInput}
             placeholder="Search events, artists, venues..."
@@ -800,7 +800,7 @@ const PlaceholderComponent = () => {
 
         <View style={styles.upcomingHeader}>
           <Text style={styles.sectionTitle}>
-            <Ionicons name="calendar" size={20} color="#6C63FF" /> Upcoming Events
+            <Ionicons name="calendar" size={20} color="#4C4EC7" /> Upcoming Events
           </Text>
           <TouchableOpacity>
             <Text style={styles.seeAllText}>See All</Text>
@@ -831,7 +831,7 @@ const PlaceholderComponent = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: '#FFFFF0',
   },
   scrollViewContent: {
     paddingBottom: 90,
@@ -840,12 +840,12 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#F8F9FA',
+    backgroundColor: '#FFFFF0',
   },
   loadingText: {
     marginTop: 10,
     fontSize: 16,
-    color: '#6C63FF',
+    color: '#4C4EC7',
     fontWeight: '500',
   },
   header: {
@@ -864,7 +864,7 @@ const styles = StyleSheet.create({
   heading: {
     fontSize: 26,
     fontWeight: 'bold',
-    color: '#1E293B',
+    color: '#042C57',
   },
   profileButton: {
     height: 45,
@@ -872,7 +872,7 @@ const styles = StyleSheet.create({
     borderRadius: 22.5,
     overflow: 'hidden',
     borderWidth: 2,
-    borderColor: '#6C63FF',
+    borderColor: '#4C4EC7',
   },
   profileImage: {
     height: '100%',
@@ -881,7 +881,7 @@ const styles = StyleSheet.create({
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     marginHorizontal: 20,
     marginVertical: 15,
     paddingHorizontal: 15,
@@ -900,7 +900,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: '100%',
     fontSize: 16,
-    color: '#333',
+    color: '#042C57',
   },
   categoriesContainer: {
     marginVertical: 10,
@@ -912,7 +912,7 @@ const styles = StyleSheet.create({
   categoryItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 50,
@@ -924,12 +924,12 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   categoryItemSelected: {
-    backgroundColor: '#6C63FF',
+    backgroundColor: '#4C4EC7',
   },
   categoryText: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#6C63FF',
+    color: '#4C4EC7',
     marginLeft: 6,
   },
   categoryTextSelected: {
@@ -938,7 +938,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#1E293B',
+    color: '#042C57',
     marginHorizontal: 20,
     marginTop: 20,
     marginBottom: 12,
@@ -1026,14 +1026,14 @@ const styles = StyleSheet.create({
   },
   seeAllText: {
     fontSize: 14,
-    color: '#6C63FF',
+    color: '#4C4EC7',
     fontWeight: '500',
   },
   ticketsList: {
     paddingHorizontal: 20,
   },
   ticketCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     marginBottom: 20,
     shadowColor: '#000',
@@ -1059,7 +1059,7 @@ const styles = StyleSheet.create({
   ticketTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#1E293B',
+    color: '#042C57',
     flex: 1,
   },
   ratingContainer: {
@@ -1101,7 +1101,7 @@ const styles = StyleSheet.create({
   ticketPrice: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#6C63FF',
+    color: '#4C4EC7',
   },
   availabilityContainer: {
     flexDirection: 'row',
@@ -1113,7 +1113,7 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   buyButton: {
-    backgroundColor: '#6C63FF',
+    backgroundColor: '#4C4EC7',
     paddingVertical: 8,
     paddingHorizontal: 20,
     borderRadius: 8,
@@ -1151,7 +1151,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   activeTabText: {
-    color: '#6C63FF',
+    color: '#4C4EC7',
     fontWeight: '500',
   },
   
@@ -1182,7 +1182,7 @@ const styles = StyleSheet.create({
   underDevelopmentTitle: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#1E293B',
+    color: '#042C57',
     marginTop: 20,
     marginBottom: 10,
     textAlign: 'center',

@@ -1,0 +1,20 @@
+diff --git a/node_modules/react-native-maps/android/build.gradle b/node_modules/react-native-maps/android/build.gradle
+index 0070417..9bc767d 100644
+--- a/node_modules/react-native-maps/android/build.gradle
++++ b/node_modules/react-native-maps/android/build.gradle
+@@ -40,7 +40,9 @@ apply plugin: 'com.android.library'
+ if (isNewArchitectureEnabled()) {
+     apply plugin: 'com.facebook.react'
+ }
+-apply plugin: 'kotlin-android'
++if (com.android.Version.ANDROID_GRADLE_PLUGIN_VERSION.tokenize('.')[0].toInteger() < 9) {
++    apply plugin: 'kotlin-android'
++}
+ 
+ android {
+     if (supportsNamespace()) {
+@@ -103,4 +105,3 @@ dependencies {
+     implementation 'com.google.maps.android:android-maps-utils:3.10.0'
+     implementation "androidx.work:work-runtime:2.9.1"
+ }
+-

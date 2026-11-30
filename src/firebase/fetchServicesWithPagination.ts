@@ -65,8 +65,9 @@ const transformServiceWithRating = async (db: any, serviceDoc: any) => {
       const commentData = commentDoc.data();
       comments.push({ id: commentDoc.id, ...commentData });
       
-      if (typeof commentData.rating === 'number' && commentData.rating >= 1 && commentData.rating <= 5) {
-        totalRating += commentData.rating;
+      const rating = Number(commentData.rating ?? commentData.stars ?? commentData.score);
+      if (Number.isFinite(rating) && rating >= 1 && rating <= 5) {
+        totalRating += rating;
         totalRaters++;
       }
     });

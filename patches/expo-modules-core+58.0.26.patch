@@ -1,0 +1,15 @@
+diff --git a/node_modules/expo-modules-core/android/build.gradle b/node_modules/expo-modules-core/android/build.gradle
+--- a/node_modules/expo-modules-core/android/build.gradle
++++ b/node_modules/expo-modules-core/android/build.gradle
+@@ -609,1 +609,10 @@
+-def stripBinary = PrebuiltNativeLibs.findLlvmStrip(android.ndkDirectory)
++def sdkDirectory = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
++def localPropertiesFile = rootProject.file("local.properties")
++if (!sdkDirectory && localPropertiesFile.exists()) {
++  def localProperties = new Properties()
++  localPropertiesFile.withInputStream { localProperties.load(it) }
++  sdkDirectory = localProperties.getProperty("sdk.dir")
++}
++def ndkVersion = rootProject.findProperty("ndkVersion")
++def ndkDirectory = sdkDirectory && ndkVersion ? new File(sdkDirectory, "ndk/${ndkVersion}") : null
++def stripBinary = PrebuiltNativeLibs.findLlvmStrip(ndkDirectory)

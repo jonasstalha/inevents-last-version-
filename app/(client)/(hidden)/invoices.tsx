@@ -1,5 +1,6 @@
 import { useAuth } from '@/src/context/AuthContext';
-import { confirmOrder, getOrderTraceability, rejectOrder } from '@/src/firebase/orderService';
+import { cancelOrder, confirmOrder, getOrderTraceability, rejectOrder } from '@/src/firebase/orderService';
+import { calculateConfirmedOrderTotalSpent } from '@/src/firebase/userStatsService';
 import { Ionicons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy';
 import { useRouter } from 'expo-router';
@@ -7,7 +8,6 @@ import * as Sharing from 'expo-sharing';
 import {
   addDoc,
   collection,
-  deleteDoc,
   doc,
   Firestore,
   getDoc,
@@ -18,9 +18,16 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import { saveInvoiceToStorage } from '@/src/utils/invoiceUtils';
+import {
+  getAnnouncementNotificationRoute,
+  getMessageNotificationRoute,
+  getOrderNotificationRoute,
+} from '@/src/services/orderNotificationRouting';
+import { normalizeTimestamp, sortByCreatedAtDescending } from '@/src/utils/timestamps';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -31,11 +38,13 @@ import {
   Platform,
   RefreshControl,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -62,6 +71,7 @@ interface Order {
   title: string;
   description: string;
   createdAt: string;
+  updatedAt?: string;
   status: OrderStatus;
   orderType: 'ticket' | 'service';
   amount: number;
@@ -90,14 +100,19 @@ interface Order {
 interface AppNotification {
   id: string;
   orderId?: string;
+  announcementId?: string;
+  messageId?: string;
+  senderId?: string;
+  recipientId?: string;
   orderType?: 'ticket' | 'service';
   status?: string;
   title: string;
   message: string;
   icon: string;
+  color: string;
   createdAt: string;
   isRead: boolean;
-  type: 'celebration' | 'promo' | 'info' | 'reminder' | 'order_status';
+  type: 'celebration' | 'promo' | 'info' | 'reminder' | 'order_status' | 'announcement' | 'message';
 }
 
 interface TraceStep {
@@ -143,8 +158,8 @@ const STATUS_LABEL: Record<OrderStatus, string> = {
 
 const STATUS_COLOR: Record<OrderStatus, string> = {
   pending: '#ca8a04',
-  accepted: '#16a34a',
-  confirmed: '#16a34a',
+  accepted: '#04F188',
+  confirmed: '#04F188',
   declined: '#dc2626',
   rejected: '#dc2626',
   completed: '#2563eb',
@@ -162,6 +177,9 @@ const STATUS_ICON: Record<OrderStatus, keyof typeof Ionicons.glyphMap> = {
   cancelled: 'ban-outline',
   counter_offered: 'swap-horizontal-outline',
 };
+
+const canCancelOrder = (status: string): boolean =>
+  status === 'pending' || status === 'counter_offered';
 
 // Statuses that trigger automatic invoice generation.
 const INVOICE_TRIGGER_STATUSES: OrderStatus[] = ['confirmed', 'accepted', 'completed'];
@@ -396,7 +414,7 @@ function buildTimeline(
     date: formatLongDate(orderCreatedAt),
     label: 'Order placed',
     artistName: 'You',
-    color: '#6366f1',
+    color: '#4C4EC7',
   });
 
   for (const s of steps) {
@@ -530,10 +548,10 @@ function openInvoiceActions(invoice: Invoice): void {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#f8fafc', paddingHorizontal: 14, paddingTop: 10 },
+  container: { flex: 1, backgroundColor: '#FFFFF0', paddingHorizontal: 14, paddingTop: 10 },
 
   loadingContainer: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  loadingText: { marginTop: 12, fontSize: 15, color: '#6366f1', fontWeight: '500' },
+  loadingText: { marginTop: 12, fontSize: 15, color: '#4C4EC7', fontWeight: '500' },
 
   listContainer: { paddingBottom: 120 },
 
@@ -546,7 +564,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: 1,
     borderColor: '#e0e7ff',
-    backgroundColor: '#eef2ff',
+    backgroundColor: '#FFFFF0',
     padding: 3,
   },
   tabButton: {
@@ -559,30 +577,30 @@ const styles = StyleSheet.create({
     gap: 4,
     borderRadius: 11,
   },
-  tabButtonActive: { backgroundColor: '#6366f1' },
-  tabLabel: { fontSize: 12, fontWeight: '600', color: '#6366f1' },
+  tabButtonActive: { backgroundColor: '#4C4EC7' },
+  tabLabel: { fontSize: 12, fontWeight: '600', color: '#4C4EC7' },
   tabLabelActive: { color: '#ffffff' },
   tabBadge: {
     minWidth: 18,
     height: 18,
     borderRadius: 9,
     paddingHorizontal: 5,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 2,
   },
-  tabBadgeText: { fontSize: 10, fontWeight: '700', color: '#6366f1' },
-  tabBadgeTextActive: { color: '#6366f1' },
+  tabBadgeText: { fontSize: 10, fontWeight: '700', color: '#4C4EC7' },
+  tabBadgeTextActive: { color: '#4C4EC7' },
 
   // ── Card (shared) ────────────────────────────────────────────────────────
   card: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 14,
     padding: 14,
     marginBottom: 12,
     borderLeftWidth: 4,
-    shadowColor: '#0f172a',
+    shadowColor: '#042C57',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.05,
     shadowRadius: 6,
@@ -604,17 +622,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cardTitle: { fontSize: 15, fontWeight: '700', color: '#0f172a', marginBottom: 2 },
+  cardTitle: { fontSize: 15, fontWeight: '700', color: '#042C57', marginBottom: 2 },
   cardId: { fontSize: 10, fontWeight: '700', color: '#94a3b8', letterSpacing: 0.6, marginBottom: 4 },
-  artistName: { fontSize: 12.5, fontWeight: '600', color: '#5b5bd6', marginBottom: 2 },
+  artistName: { fontSize: 12.5, fontWeight: '600', color: '#4C4EC7', marginBottom: 2 },
   cardSub: { fontSize: 13, color: '#475569', marginBottom: 4, lineHeight: 18 },
   cardDate: { fontSize: 11.5, color: '#94a3b8' },
 
   priceTag: {
     alignItems: 'flex-end',
   },
-  priceTagAmount: { fontSize: 20, fontWeight: '800', color: '#16a34a' },
-  priceTagCurrency: { fontSize: 11, color: '#16a34a', fontWeight: '600' },
+  priceTagAmount: { fontSize: 20, fontWeight: '800', color: '#04F188' },
+  priceTagCurrency: { fontSize: 11, color: '#04F188', fontWeight: '600' },
 
   cardFooter: {
     flexDirection: 'row',
@@ -661,12 +679,12 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     gap: 4,
   },
-  ghostButtonText: { fontSize: 12, fontWeight: '600', color: '#5b5bd6' },
+  ghostButtonText: { fontSize: 12, fontWeight: '600', color: '#4C4EC7' },
 
   downloadButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#6366f1',
+    backgroundColor: '#4C4EC7',
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 10,
@@ -674,23 +692,23 @@ const styles = StyleSheet.create({
   },
   downloadButtonText: { color: '#ffffff', fontSize: 13, fontWeight: '700' },
 
-  deleteButton: {
+  cancelButton: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 8,
-    backgroundColor: '#fef2f2',
+    backgroundColor: '#fff7ed',
     borderWidth: 1,
-    borderColor: '#fecaca',
+    borderColor: '#fed7aa',
     gap: 4,
   },
-  deleteButtonText: { color: '#b91c1c', fontSize: 12, fontWeight: '700' },
+  cancelButtonText: { color: '#c2410c', fontSize: 12, fontWeight: '700' },
 
   acceptButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#16a34a',
+    backgroundColor: '#04F188',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 10,
@@ -719,7 +737,7 @@ const styles = StyleSheet.create({
   },
   detailRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
   detailLabel: { fontSize: 12, color: '#64748b', fontWeight: '600' },
-  detailValue: { fontSize: 12.5, color: '#0f172a', fontWeight: '600', flex: 1, textAlign: 'right' },
+  detailValue: { fontSize: 12.5, color: '#042C57', fontWeight: '600', flex: 1, textAlign: 'right' },
 
   itemsList: { marginTop: 4, gap: 6 },
   itemRow: {
@@ -727,16 +745,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 6,
     paddingHorizontal: 10,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
   },
   itemText: { fontSize: 12, color: '#334155' },
-  itemPrice: { fontSize: 12, fontWeight: '700', color: '#0f172a' },
+  itemPrice: { fontSize: 12, fontWeight: '700', color: '#042C57' },
 
   // ── Traceability timeline ────────────────────────────────────────────────
   traceContainer: { marginTop: 12, paddingTop: 12, borderTopWidth: 1, borderTopColor: '#e5e7eb' },
   traceSectionHeader: { marginBottom: 12 },
-  traceSectionTitle: { fontSize: 14, fontWeight: '700', color: '#1f2937', marginBottom: 2 },
+  traceSectionTitle: { fontSize: 14, fontWeight: '700', color: '#042C57', marginBottom: 2 },
   traceSectionSub: { fontSize: 11.5, color: '#6b7280', lineHeight: 16 },
 
   timelineRow: { flexDirection: 'row' },
@@ -746,14 +764,14 @@ const styles = StyleSheet.create({
   timelineDot: { width: 10, height: 10, borderRadius: 5, marginTop: 3, zIndex: 1, borderWidth: 2, borderColor: '#fff' },
   timelineLine: { width: 2, flex: 1, backgroundColor: '#e2e8f0', minHeight: 24 },
   timelineRight: { flex: 1, paddingBottom: 14, paddingLeft: 8 },
-  timelineStepLabel: { fontSize: 13, fontWeight: '700', color: '#0f172a', marginBottom: 2 },
+  timelineStepLabel: { fontSize: 13, fontWeight: '700', color: '#042C57', marginBottom: 2 },
   timelineActor: { fontSize: 11.5, color: '#64748b' },
   timelineActorTime: { fontSize: 10.5, color: '#94a3b8', marginLeft: 4 },
 
   // ── Empty states ─────────────────────────────────────────────────────────
   emptyContainer: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40, marginTop: 50 },
   emptyIcon: { fontSize: 54, marginBottom: 12 },
-  emptyTitle: { fontSize: 18, fontWeight: '700', color: '#374151', marginBottom: 8, textAlign: 'center' },
+  emptyTitle: { fontSize: 18, fontWeight: '700', color: '#042C57', marginBottom: 8, textAlign: 'center' },
   emptyText: { fontSize: 13, color: '#9ca3af', textAlign: 'center', lineHeight: 20 },
 
   // ── Auto-invoice toast indicator ─────────────────────────────────────────
@@ -778,7 +796,7 @@ const styles = StyleSheet.create({
   serviceTitleLink: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#6366f1',
+    color: '#4C4EC7',
     flexShrink: 1,
   },
   serviceTitleChevron: {
@@ -790,19 +808,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 5,
     borderRadius: 18,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     marginRight: 10,
     borderWidth: 1.5,
     borderColor: '#e2e8f0',
-    shadowColor: '#0f172a',
+    shadowColor: '#042C57',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.04,
     shadowRadius: 2,
     elevation: 1,
   },
   filterChipActive: {
-    backgroundColor: '#6366f1',
-    borderColor: '#6366f1',
+    backgroundColor: '#4C4EC7',
+    borderColor: '#4C4EC7',
   },
   filterChipText: {
     fontSize: 13,
@@ -821,7 +839,7 @@ const styles = StyleSheet.create({
   },
   statBox: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 14,
     padding: 14,
     borderWidth: 1,
@@ -831,7 +849,7 @@ const styles = StyleSheet.create({
   statValue: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#0f172a',
+    color: '#042C57',
     marginBottom: 2,
   },
   statLabel: {
@@ -928,7 +946,7 @@ function CustomOrderCard({
   item,
   traceSteps,
   onToggleTrace,
-  onDelete,
+  onCancel,
   showTrace,
   expanded,
   onToggleExpand,
@@ -938,7 +956,7 @@ function CustomOrderCard({
   item: ServiceOrderWithMeta;
   traceSteps: TraceStep[];
   onToggleTrace: (orderId: string) => void;
-  onDelete: () => void;
+  onCancel: () => void;
   showTrace: boolean;
   expanded: boolean;
   onToggleExpand: () => void;
@@ -989,7 +1007,7 @@ function CustomOrderCard({
               <Ionicons
                 name="chevron-forward"
                 size={14}
-                color="#6366f1"
+                color="#4C4EC7"
                 style={styles.serviceTitleChevron}
               />
             </TouchableOpacity>
@@ -1047,13 +1065,15 @@ function CustomOrderCard({
             onPress={() => onToggleTrace(item.id)}
             activeOpacity={0.7}
           >
-            <Ionicons name={showTrace ? 'chevron-up' : 'list-outline'} size={14} color="#5b5bd6" />
+            <Ionicons name={showTrace ? 'chevron-up' : 'list-outline'} size={14} color="#4C4EC7" />
             <Text style={styles.ghostButtonText}>{showTrace ? 'Hide' : 'Trace'}</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.deleteButton} onPress={onDelete} activeOpacity={0.7}>
-            <Ionicons name="trash-outline" size={14} color="#b91c1c" />
-            <Text style={styles.deleteButtonText}>Delete</Text>
-          </TouchableOpacity>
+          {canCancelOrder(status) ? (
+            <TouchableOpacity style={styles.cancelButton} onPress={onCancel} activeOpacity={0.7}>
+              <Ionicons name="close-circle-outline" size={14} color="#c2410c" />
+              <Text style={styles.cancelButtonText}>Cancel order</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
@@ -1069,9 +1089,9 @@ function CustomOrderCard({
 }
 
 function OrderCard({
-  item, onDelete, onAccept, onDecline, onPress,
+  item, onCancel, onAccept, onDecline, onPress,
 }: {
-  item: Order; onDelete: () => void; onAccept?: () => void; onDecline?: () => void; onPress?: () => void;
+  item: Order; onCancel: () => void; onAccept?: () => void; onDecline?: () => void; onPress?: () => void;
 }) {
   const date = formatShortDate(item.createdAt);
   const color = STATUS_COLOR[item.status] ?? STATUS_COLOR.pending;
@@ -1136,10 +1156,12 @@ function OrderCard({
         ) : (
           <StatusBadge status={item.status} />
         )}
-        <TouchableOpacity style={styles.deleteButton} onPress={onDelete} activeOpacity={0.7}>
-          <Ionicons name="trash-outline" size={14} color="#b91c1c" />
-          <Text style={styles.deleteButtonText}>Delete</Text>
-        </TouchableOpacity>
+        {canCancelOrder(item.status) ? (
+          <TouchableOpacity style={styles.cancelButton} onPress={onCancel} activeOpacity={0.7}>
+            <Ionicons name="close-circle-outline" size={14} color="#c2410c" />
+            <Text style={styles.cancelButtonText}>Cancel order</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
     </View>
     </TouchableOpacity>
@@ -1155,11 +1177,11 @@ function InvoiceItem({
   const isPending = !item.downloadURL;
 
   return (
-    <View style={[styles.card, { borderLeftColor: isPending ? '#ca8a04' : '#16a34a' }]}>
+    <View style={[styles.card, { borderLeftColor: isPending ? '#ca8a04' : '#04F188' }]}>
       <TouchableOpacity activeOpacity={0.7} onPress={onPress}>
         <View style={styles.cardHeader}>
-          <View style={[styles.iconCircle, { backgroundColor: '#e0e7ff' }]}>
-            <Ionicons name="document-text-outline" size={22} color="#6366f1" />
+          <View style={[styles.iconCircle, { backgroundColor: '#FFFFF0' }]}>
+            <Ionicons name="document-text-outline" size={22} color="#4C4EC7" />
           </View>
           <View style={{ flex: 1 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1196,7 +1218,7 @@ function InvoiceItem({
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Status</Text>
-            <Text style={[styles.detailValue, { color: isPending ? '#ca8a04' : '#16a34a' }]}>
+            <Text style={[styles.detailValue, { color: isPending ? '#ca8a04' : '#04F188' }]}>
               {isPending ? 'PDF generating…' : 'Ready'}
             </Text>
           </View>
@@ -1238,8 +1260,8 @@ function SkeletonCard() {
         <View style={{ width: 44, height: 44, borderRadius: 22, backgroundColor: '#f0f0f0' }} />
         <View style={{ flex: 1, gap: 6 }}>
           <View style={{ width: '60%', height: 12, borderRadius: 4, backgroundColor: '#f0f0f0' }} />
-          <View style={{ width: '40%', height: 10, borderRadius: 4, backgroundColor: '#f5f5f5' }} />
-          <View style={{ width: '30%', height: 10, borderRadius: 4, backgroundColor: '#f5f5f5' }} />
+          <View style={{ width: '40%', height: 10, borderRadius: 4, backgroundColor: '#FFFFF0' }} />
+          <View style={{ width: '30%', height: 10, borderRadius: 4, backgroundColor: '#FFFFF0' }} />
         </View>
         <View style={{ width: 60, height: 30, borderRadius: 8, backgroundColor: '#f0f0f0' }} />
       </View>
@@ -1294,20 +1316,31 @@ function NotificationCard({
 
 export default function InvoicesScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { user, loading: authLoading } = useAuth();
   const db = getFirestore();
   const uid = user?.uid;
+  const topInset = Math.max(
+    insets.top,
+    Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0,
+  );
 
   const [activeTab, setActiveTab] = useState<TabType>('notifications');
+  const [showAllAlerts, setShowAllAlerts] = useState(false);
   const [orderFilter, setOrderFilter] = useState<string>('all');
-  const hasSeenRef = useRef(false);
-  const markSeen = useCallback(() => { hasSeenRef.current = true; }, []);
-
-  // Clear badge on mount
-  useEffect(() => { markSeen(); }, [markSeen]);
 
   const [allOrders, setAllOrders] = useState<Order[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(true);
+  const [notificationFeed, setNotificationFeed] = useState<{
+    uid: string | null;
+    items: AppNotification[];
+    loading: boolean;
+    error: string | null;
+  }>({ uid: null, items: [], loading: true, error: null });
+  const storedNotifications = notificationFeed.uid === uid ? notificationFeed.items : [];
+  const notificationsLoading = Boolean(uid) &&
+    (notificationFeed.uid !== uid || notificationFeed.loading);
+  const notificationsError = notificationFeed.uid === uid ? notificationFeed.error : null;
 
   const [customOrderTraces, setCustomOrderTraces] = useState<Record<string, TraceStep[]>>({});
   const [expandedTraces, setExpandedTraces] = useState<Set<string>>(new Set());
@@ -1364,7 +1397,6 @@ export default function InvoicesScreen() {
     const q = query(
       collection(db, 'orders'),
       where('clientId', '==', uid),
-      orderBy('createdAt', 'desc'),
     );
 
     const unsub = onSnapshot(
@@ -1427,7 +1459,8 @@ export default function InvoicesScreen() {
             invoiceId: d.invoiceId,
             invoiceUrl: d.invoiceUrl,
             invoicePdfUrl: d.invoicePdfUrl,
-            createdAt: normalizeDate(d.createdAt),
+            createdAt: normalizeTimestamp(d.createdAt),
+            updatedAt: d.updatedAt ? normalizeDate(d.updatedAt) : undefined,
           };
         });
 
@@ -1441,7 +1474,7 @@ export default function InvoicesScreen() {
         }));
 
         if (cancelled) return;
-        setAllOrders(enriched);
+        setAllOrders(sortByCreatedAtDescending(enriched));
         setOrdersLoading(false);
 
         for (const o of enriched) {
@@ -1478,6 +1511,63 @@ export default function InvoicesScreen() {
     );
 
     return () => { cancelled = true; unsub(); };
+  }, [uid, db]);
+
+  useEffect(() => {
+    if (!uid) return;
+    const notificationsRef = query(
+      collection(db, 'users', uid, 'notifications'),
+      orderBy('createdAt', 'desc'),
+      limit(50),
+    );
+    const unsubscribe = onSnapshot(
+      notificationsRef,
+      (snapshot) => {
+        const nextNotifications: AppNotification[] = snapshot.docs.map((notificationDoc): AppNotification => {
+          const data = notificationDoc.data();
+          const status = String(data.status ?? 'info');
+          return {
+            id: notificationDoc.id,
+            orderId: typeof data.orderId === 'string' ? data.orderId : undefined,
+            announcementId: typeof data.announcementId === 'string' ? data.announcementId : undefined,
+            messageId: typeof data.messageId === 'string' ? data.messageId : undefined,
+            senderId: typeof data.senderId === 'string' ? data.senderId : undefined,
+            recipientId: typeof data.recipientId === 'string' ? data.recipientId : undefined,
+            orderType: data.orderType === 'ticket' || data.orderType === 'service' ? data.orderType : undefined,
+            status,
+            title: String(data.title || STATUS_LABEL[status as OrderStatus] || 'Notification'),
+            message: String(data.body || data.message || ''),
+            icon: NOTIF_ICONS[status] || 'information-circle-outline',
+            color: STATUS_COLOR[status as OrderStatus] || '#4C4EC7',
+            createdAt: normalizeTimestamp(data.createdAt),
+            isRead: Boolean(data.isRead),
+            type: data.type === 'announcement'
+              ? 'announcement'
+              : data.type === 'message'
+                ? 'message'
+              : data.orderId ? 'order_status' : 'info',
+          };
+        });
+
+        setNotificationFeed({
+          uid,
+          items: sortByCreatedAtDescending(nextNotifications),
+          loading: false,
+          error: null,
+        });
+      },
+      (error) => {
+        console.error('Failed to load client alerts:', error);
+        setNotificationFeed((current) => ({
+          uid,
+          items: current.uid === uid ? current.items : [],
+          loading: false,
+          error: 'Unable to load notifications. Please try again.',
+        }));
+      },
+    );
+
+    return unsubscribe;
   }, [uid, db]);
 
   // ── 1b. Auto-create invoices for confirmed orders ─────────────────────────
@@ -1590,7 +1680,7 @@ export default function InvoicesScreen() {
           orderType: order.orderType,
           userId: uid,
           downloadURL: fallbackUrl,
-          createdAt: order.createdAt,
+          createdAt: order.updatedAt || order.createdAt,
           amount: Number(order.amount || 0),
           currency: order.currency || 'MAD',
           status: 'issued',
@@ -1640,71 +1730,82 @@ export default function InvoicesScreen() {
     };
   }, [uid, db, allOrders]);
 
-  // ── Delete ─────────────────────────────────────────────────────────────────
-  const confirmDeleteOrder = useCallback((orderId: string) => {
+  // ── Cancel order ───────────────────────────────────────────────────────────
+  const confirmCancelOrder = useCallback((orderId: string) => {
+    if (!uid) {
+      Alert.alert('Unable to cancel order', 'Sign in again and try once more.');
+      return;
+    }
+
     Alert.alert(
-      'Delete Order',
-      'This action cannot be undone. Are you sure?',
+      'Cancel order',
+      'Cancel this order? The artist will be notified. Confirmed orders cannot be cancelled.',
       [
-        { text: 'Cancel', style: 'cancel' },
+        { text: 'Keep order', style: 'cancel' },
         {
-          text: 'Delete',
+          text: 'Cancel order',
           style: 'destructive',
           onPress: async () => {
             try {
-              await deleteDoc(doc(db, 'orders', orderId));
-            } catch (err) {
-              console.error('delete failed:', err);
-              Alert.alert('Error', 'Unable to delete this order.');
+              await cancelOrder(orderId, uid);
+              Alert.alert('Order cancelled', 'The artist has been notified.');
+            } catch (error) {
+              console.error('Order cancellation failed:', error);
+              Alert.alert(
+                'Unable to cancel order',
+                error instanceof Error ? error.message : 'Please try again.',
+              );
             }
           },
         },
       ],
     );
-  }, [db]);
+  }, [uid]);
 
   // ── Notifications ──────────────────────────────────────────────────────────
   const notifications = useMemo(() => {
-    const items: Array<{
-      id: string; orderId?: string; title: string; message: string; icon: string; color: string; createdAt: string; isRead: boolean;
-    }> = [];
+    return sortByCreatedAtDescending(storedNotifications);
+  }, [storedNotifications]);
+  const visibleNotifications = showAllAlerts ? notifications : notifications.slice(0, 5);
 
-    for (const order of allOrders) {
-      const color = STATUS_COLOR[order.status] ?? STATUS_COLOR.pending;
-      const label = STATUS_LABEL[order.status] ?? order.status;
-      const icon = STATUS_ICON[order.status] ?? 'information-circle-outline';
-      items.push({
-        id: `order-${order.id}`,
-        orderId: order.id,
-        title: order.title || 'Order',
-        message: `${label} · ${money(order.price ?? order.counterOfferPrice ?? order.clientPrice ?? order.budget ?? order.amount)} ${order.currency || 'MAD'}${order.artistName ? ` · ${order.artistName}` : ''}`,
-        icon,
-        color,
-        createdAt: order.createdAt,
-        isRead: order.status === 'completed' || order.status === 'cancelled' || order.status === 'rejected' || order.status === 'declined',
-      });
-
-      // Add trace steps for service orders
-      const traceSteps = customOrderTraces[order.id];
-      if (traceSteps?.length) {
-        for (const step of traceSteps) {
-          items.push({
-            id: step.id,
-            orderId: order.id,
-            title: order.title || 'Service',
-            message: step.body || step.displayLabel || step.title,
-            icon: NOTIF_ICONS[step.status] || 'information-circle-outline',
-            color: STATUS_COLOR[step.status as OrderStatus] ?? '#6366f1',
-            createdAt: step.createdAt,
-            isRead: step.isRead,
-          });
-        }
+  const handleOpenNotification = useCallback(async (notification: AppNotification) => {
+    if (uid && !notification.isRead) {
+      try {
+        await updateDoc(doc(db, 'users', uid, 'notifications', notification.id), { isRead: true });
+      } catch (error) {
+        console.error('Failed to mark client notification as read:', error);
+        Alert.alert('Notification not marked as read', 'Please try again.');
       }
     }
-
-    items.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
-    return items;
-  }, [allOrders, customOrderTraces]);
+    if (notification.orderId) {
+      const destination = getOrderNotificationRoute(
+        notification,
+        uid ? { uid, role: 'client' } : null,
+      );
+      if (destination) {
+        router.push(destination);
+      } else {
+        Alert.alert('Notification unavailable', 'This order notification is invalid or no longer available.');
+        router.push('/(client)/(hidden)/orders');
+      }
+      return;
+    }
+    const announcementDestination = getAnnouncementNotificationRoute(
+      notification,
+      uid ? { uid, role: 'client' } : null,
+    );
+    if (announcementDestination) {
+      router.push(announcementDestination);
+      return;
+    }
+    const messageDestination = getMessageNotificationRoute(
+      notification,
+      uid ? { uid, role: 'client' } : null,
+    );
+    if (messageDestination) {
+      router.push(messageDestination);
+    }
+  }, [db, router, uid]);
 
   const filteredOrders = useMemo(
     () => orderFilter === 'all' ? allOrders : allOrders.filter(o => o.status === orderFilter),
@@ -1713,30 +1814,33 @@ export default function InvoicesScreen() {
 
   const stats = useMemo(() => {
     const total = allOrders.length;
-    let spent = 0;
     let pending = 0;
     for (const o of allOrders) {
-      const p = o.price ?? o.counterOfferPrice ?? o.clientPrice ?? o.budget ?? o.amount ?? 0;
-      if (o.status === 'confirmed' || o.status === 'accepted' || o.status === 'completed') {
-        spent += Number(p);
-      }
       if (o.status === 'pending' || o.status === 'counter_offered') {
         pending++;
       }
     }
-    return { total, spent, pending };
+    return {
+      total,
+      spent: calculateConfirmedOrderTotalSpent(allOrders),
+      pending,
+    };
   }, [allOrders]);
 
-  const unreadBadge = hasSeenRef.current ? 0 : notifications.filter(n => !n.isRead).length;
+  const unreadBadge = notifications.filter((notification) => !notification.isRead).length;
 
   // ── FIX 3: Navigate to service page ───────────────────────────────────────
   const handlePressService = useCallback((item: ServiceOrderWithMeta) => {
     const serviceId = (item as any).serviceId || item.id;
     const artistId = item.artistId;
-    if (serviceId && artistId) {
-      router.push(`/service/${serviceId}?artistId=${artistId}`);
-    } else if (serviceId) {
-      router.push(`/service/${serviceId}`);
+    if (serviceId) {
+      router.push({
+        pathname: '/(client)/(hidden)/gig/[gigId]',
+        params: {
+          gigId: String(serviceId),
+          ...(artistId ? { userId: artistId } : {}),
+        },
+      });
     }
   }, [router]);
 
@@ -1759,10 +1863,12 @@ export default function InvoicesScreen() {
   // ── Render ────────────────────────────────────────────────────────────────
   if (authLoading || !uid) {
     return (
-      <View style={[styles.container, styles.loadingContainer]}>
-        <ActivityIndicator size="large" color="#6366f1" />
-        <Text style={styles.loadingText}>Loading…</Text>
-      </View>
+      <SafeAreaView edges={['bottom']} style={{ flex: 1, backgroundColor: '#FFFFF0' }}>
+        <View style={[styles.container, styles.loadingContainer, { paddingTop: topInset + 10 }]}>
+          <ActivityIndicator size="large" color="#4C4EC7" />
+          <Text style={styles.loadingText}>Loading…</Text>
+        </View>
+      </SafeAreaView>
     );
   }
 
@@ -1782,7 +1888,8 @@ export default function InvoicesScreen() {
   ];
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView edges={['bottom']} style={{ flex: 1, backgroundColor: '#FFFFF0' }}>
+    <View style={[styles.container, { paddingTop: topInset + 10 }]}>
       <View style={styles.tabRow}>
         <View style={styles.tabScroll}>
           {tabs.map(({ key, icon, label, count }) => {
@@ -1791,15 +1898,15 @@ export default function InvoicesScreen() {
             <TouchableOpacity
               key={key}
               style={[styles.tabButton, focused && styles.tabButtonActive]}
-              onPress={() => { markSeen(); setActiveTab(key); }}
+              onPress={() => setActiveTab(key)}
               activeOpacity={0.8}
             >
-              <Ionicons name={icon} size={15} color={focused ? '#fff' : '#6366f1'} />
+              <Ionicons name={icon} size={15} color={focused ? '#fff' : '#4C4EC7'} />
               <Text style={[styles.tabLabel, focused && styles.tabLabelActive]}>
                 {label}
               </Text>
               {count > 0 ? (
-                <View style={[styles.tabBadge, focused && { backgroundColor: '#ffffff' }]}>
+                <View style={[styles.tabBadge, focused && { backgroundColor: '#FFFFF0' }]}>
                   <Text style={[styles.tabBadgeText, focused && styles.tabBadgeTextActive]}>
                     {count}
                   </Text>
@@ -1818,7 +1925,7 @@ export default function InvoicesScreen() {
           <Text style={styles.statLabel}>Total Orders</Text>
         </View>
         <View style={[styles.statBox, { backgroundColor: '#f0fdf4', borderColor: '#bbf7d0' }]}>
-          <Text style={[styles.statValue, { color: '#16a34a' }]}>{money(stats.spent)}</Text>
+          <Text style={[styles.statValue, { color: '#04F188' }]}>{money(stats.spent)}</Text>
           <Text style={styles.statLabel}>Spent</Text>
         </View>
         <View style={[styles.statBox, { backgroundColor: '#fffbeb', borderColor: '#fde68a' }]}>
@@ -1829,31 +1936,49 @@ export default function InvoicesScreen() {
 
       {/* TAB: Notifications */}
       {activeTab === 'notifications' && (
-        <FlatList
-          style={{ flex: 1 }}
-          data={notifications}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item }) => (
-            <NotificationCard
-              title={item.title}
-              message={item.message}
-              icon={item.icon}
-              color={item.color}
-              timeAgoStr={timeAgo(item.createdAt)}
-              isRead={item.isRead}
-              onPress={item.orderId ? () => router.push(`/order/${item.orderId}`) : undefined}
-            />
-          )}
-          contentContainerStyle={styles.listContainer}
-          showsVerticalScrollIndicator={false}
-          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
-          ListFooterComponent={<View style={{ height: 90 }} />}
-          ListEmptyComponent={emptyState(
-            '🔔',
-            'No Notifications',
-            'Order updates and status changes will appear here.',
-          )}
-        />
+        <View style={{ flex: 1 }}>
+          <FlatList
+            style={{ flex: 1 }}
+            data={visibleNotifications}
+            keyExtractor={(item) => item.id}
+            renderItem={({ item }) => (
+              <NotificationCard
+                title={item.title}
+                message={item.message}
+                icon={item.icon}
+                color={item.color}
+                timeAgoStr={timeAgo(item.createdAt)}
+                isRead={item.isRead}
+                onPress={() => void handleOpenNotification(item)}
+              />
+            )}
+            contentContainerStyle={styles.listContainer}
+            showsVerticalScrollIndicator={false}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#4C4EC7" />}
+            ListFooterComponent={
+              notifications.length > 5 ? (
+                <TouchableOpacity
+                  onPress={() => setShowAllAlerts((shown) => !shown)}
+                  accessibilityRole="button"
+                  accessibilityLabel={showAllAlerts ? 'Show fewer alerts' : 'Show all alerts'}
+                  hitSlop={8}
+                  style={{ alignSelf: 'center', paddingVertical: 10, paddingHorizontal: 12, marginBottom: 70 }}
+                >
+                  <Text style={{ color: '#4C4EC7', fontSize: 12, fontWeight: '600' }}>
+                    {showAllAlerts ? 'Show less' : `Show all (${notifications.length - 5} older)`}
+                  </Text>
+                </TouchableOpacity>
+              ) : <View style={{ height: 70 }} />
+            }
+            ListEmptyComponent={
+              notificationsLoading ? (
+                <ActivityIndicator size="large" color="#4C4EC7" style={{ marginTop: 36 }} />
+              ) : notificationsError ? (
+                <Text style={{ color: '#b91c1c', textAlign: 'center', padding: 24 }}>{notificationsError}</Text>
+              ) : emptyState('🔔', 'No notifications yet', 'Order updates will appear here.')
+            }
+          />
+        </View>
       )}
 
       {/* TAB: Orders */}
@@ -1892,15 +2017,18 @@ export default function InvoicesScreen() {
               renderItem={({ item }) => (
                 <OrderCard
                   item={item}
-                  onDelete={() => confirmDeleteOrder(item.id)}
+                  onCancel={() => confirmCancelOrder(item.id)}
                   onAccept={() => handleAcceptCounterOffer(item.id)}
                   onDecline={() => handleDeclineCounterOffer(item.id)}
-                  onPress={() => router.push(`/order/${item.id}`)}
+                  onPress={() => router.push({
+                    pathname: '/(client)/(hidden)/order/[orderId]',
+                    params: { orderId: item.id },
+                  })}
                 />
               )}
               contentContainerStyle={styles.listContainer}
               showsVerticalScrollIndicator={false}
-              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
+              refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#4C4EC7" />}
               ListFooterComponent={<View style={{ height: 90 }} />}
               ListEmptyComponent={emptyState(
                 '📭',
@@ -1929,19 +2057,22 @@ export default function InvoicesScreen() {
                 item={item}
                 traceSteps={customOrderTraces[item.id] || []}
                 onToggleTrace={toggleTrace}
-                onDelete={() => confirmDeleteOrder(item.id)}
+                onCancel={() => confirmCancelOrder(item.id)}
                 showTrace={expandedTraces.has(item.id)}
                 expanded={expandedCards.has(item.id)}
                 onToggleExpand={() => toggleCard(item.id)}
                 onPressService={() => handlePressService(item)}
-                onPress={() => router.push(`/order/${item.id}`)}
+                onPress={() => router.push({
+                  pathname: '/(client)/(hidden)/order/[orderId]',
+                  params: { orderId: item.id },
+                })}
               />
             )}
             // FIX 2: ensure the list scrolls far enough to clear tab bars / safe areas
             contentContainerStyle={[styles.listContainer, { paddingBottom: 80 }]}
             contentInsetAdjustmentBehavior="automatic"
             showsVerticalScrollIndicator={false}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#4C4EC7" />}
             ListFooterComponent={<View style={{ height: 40 }} />}
             ListEmptyComponent={emptyState(
               '📦',
@@ -1969,12 +2100,15 @@ export default function InvoicesScreen() {
                 item={item}
                 expanded={expandedCards.has(item.id)}
                 onToggleExpand={() => toggleCard(item.id)}
-                onPress={() => router.push(`/order/${item.orderId}`)}
+                onPress={() => router.push({
+                  pathname: '/(client)/(hidden)/order/[orderId]',
+                  params: { orderId: item.orderId },
+                })}
               />
             )}
             contentContainerStyle={styles.listContainer}
             showsVerticalScrollIndicator={false}
-            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#6366f1" />}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#4C4EC7" />}
             ListFooterComponent={<View style={{ height: 90 }} />}
             ListEmptyComponent={emptyState(
               '🧾',
@@ -1986,5 +2120,6 @@ export default function InvoicesScreen() {
       )}
       */}
     </View>
+    </SafeAreaView>
   );
 }

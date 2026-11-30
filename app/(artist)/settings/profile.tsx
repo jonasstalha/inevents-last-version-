@@ -16,6 +16,7 @@ import {
     Platform,
     Pressable,
     RefreshControl,
+    ScrollView,
     StatusBar,
     StyleSheet,
     Text,
@@ -23,7 +24,6 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
-import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { SERVICE_CATEGORIES } from '../../../src/components/artist/ServiceCategorySelector';
 import { TICKET_CATEGORIES } from '../../../src/components/artist/TicketCategorySelector';
 import { useArtistStore } from '../../../src/components/artist/ArtistStore';
@@ -39,25 +39,25 @@ import {
    ========================================================================== */
 const T = {
   // Brand
-  primary: '#6a0dad',
+  primary: '#4C4EC7',
   primaryLight: '#8b5cf6',
   primarySoft: '#f3e6ff',
   primaryBorder: '#e4c6ff',
 
   // Neutrals
-  bg: '#f8fafc',
-  surface: '#ffffff',
+  bg: '#FFFFF0',
+  surface: '#FFFFF0',
   border: '#e5e7eb',
   borderSoft: '#f1f5f9',
 
   // Text
-  textPrimary: '#0f172a',
+  textPrimary: '#042C57',
   textSecondary: '#475569',
   textMuted: '#94a3b8',
   placeholder: '#cbd5e1',
 
   // Status
-  success: '#10b981',
+  success: '#04F188',
   warning: '#f59e0b',
   danger: '#ef4444',
 
@@ -491,12 +491,10 @@ const ProfileEditPage = () => {
           <Animated.View style={[styles.progressFill, { width: `${completion}%` }]} />
         </View>
 
-        <KeyboardAwareScrollView
+        <ScrollView
           style={styles.scrollView}
           contentContainerStyle={{ paddingBottom: Platform.OS === 'ios' ? 180 : 160 }}
           showsVerticalScrollIndicator={false}
-          enableOnAndroid
-          extraScrollHeight={24}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} tintColor={T.primary} />}
@@ -654,13 +652,13 @@ const ProfileEditPage = () => {
             onPress={handleDeleteAccount}
             disabled={isDeletingAccount}
           >
-            <Ionicons name="trash-outline" size={22} color={T.danger} />
+            <Ionicons name="trash-outline" size={18} color={T.danger} />
             <Text style={styles.deleteAccountText}>
               {isDeletingAccount ? 'Deleting Account...' : 'Delete Account'}
             </Text>
           </TouchableOpacity>
 
-        </KeyboardAwareScrollView>
+        </ScrollView>
 
         {/* Sticky save bar */}
         <View style={styles.stickyBar} pointerEvents="box-none">
@@ -928,17 +926,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    alignSelf: 'center',
+    width: '72%',
     gap: T.s2,
     marginTop: T.s5,
-    minHeight: 56,
-    paddingHorizontal: T.s4,
-    paddingVertical: T.s4,
+    minHeight: 42,
+    paddingHorizontal: T.s3,
+    paddingVertical: T.s2,
     borderWidth: 1,
     borderColor: '#fecaca',
     borderRadius: T.rMd,
     backgroundColor: '#fff1f2',
   },
-  deleteAccountText: { color: T.danger, fontSize: 16, fontWeight: '700' },
+  deleteAccountText: { color: T.danger, fontSize: 14, fontWeight: '700' },
   // Sticky save
   stickyBar: {
     position: 'absolute', bottom: 0, left: 0, right: 0,

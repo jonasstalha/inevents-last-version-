@@ -81,7 +81,7 @@ const SimpleDashboard = () => {
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      <StatusBar backgroundColor="#6a0dad" barStyle="light-content" />
+      <StatusBar backgroundColor="#4C4EC7" barStyle="light-content" />
 
       {/* Content */}
       <View style={styles.content}>
@@ -97,7 +97,7 @@ const SimpleDashboard = () => {
             setActiveTab('home');
           }}
         >
-          <Ionicons name="home" size={24} color={activeTab === 'home' ? '#6a0dad' : '#888'} />
+          <Ionicons name="home" size={24} color={activeTab === 'home' ? '#4C4EC7' : '#888'} />
           <Text style={[styles.tabText, activeTab === 'home' && styles.activeTabText]}>Home</Text>
         </TouchableOpacity>
 
@@ -108,7 +108,7 @@ const SimpleDashboard = () => {
             setActiveTab('orders');
           }}
         >
-          <Ionicons name="list" size={24} color={activeTab === 'orders' ? '#6a0dad' : '#888'} />
+          <Ionicons name="list" size={24} color={activeTab === 'orders' ? '#4C4EC7' : '#888'} />
           <Text style={[styles.tabText, activeTab === 'orders' && styles.activeTabText]}>Orders</Text>
         </TouchableOpacity>
 
@@ -119,7 +119,7 @@ const SimpleDashboard = () => {
             setActiveTab('tickets');
           }}
         >
-          <Ionicons name="ticket" size={24} color={activeTab === 'tickets' ? '#6a0dad' : '#888'} />
+          <Ionicons name="ticket" size={24} color={activeTab === 'tickets' ? '#4C4EC7' : '#888'} />
           <Text style={[styles.tabText, activeTab === 'tickets' && styles.activeTabText]}>Tickets</Text>
         </TouchableOpacity>
 
@@ -130,7 +130,7 @@ const SimpleDashboard = () => {
             setActiveTab('profile');
           }}
         >
-          <Ionicons name="person" size={24} color={activeTab === 'profile' ? '#6a0dad' : '#888'} />
+          <Ionicons name="person" size={24} color={activeTab === 'profile' ? '#4C4EC7' : '#888'} />
           <Text style={[styles.tabText, activeTab === 'profile' && styles.activeTabText]}>Profile</Text>
         </TouchableOpacity>
       </View>
@@ -141,7 +141,7 @@ const SimpleDashboard = () => {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
   },
   content: {
     flex: 1,
@@ -156,7 +156,7 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: 'bold',
     marginBottom: 10,
-    color: '#6a0dad',
+    color: '#4C4EC7',
   },
   subheading: {
     fontSize: 18,
@@ -169,7 +169,7 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   button: {
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     paddingVertical: 12,
     paddingHorizontal: 20,
     borderRadius: 8,
@@ -187,7 +187,7 @@ const styles = StyleSheet.create({
   },
   statItem: {
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     padding: 15,
     borderRadius: 10,
     shadowColor: '#000',
@@ -200,7 +200,7 @@ const styles = StyleSheet.create({
   statValue: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#6a0dad',
+    color: '#4C4EC7',
   },
   statLabel: {
     fontSize: 14,
@@ -209,7 +209,7 @@ const styles = StyleSheet.create({
   },
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderTopWidth: 1,
     borderTopColor: '#eee',
     height: 60,
@@ -225,7 +225,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   activeTabText: {
-    color: '#6a0dad',
+    color: '#4C4EC7',
   },
   errorContainer: {
     flex: 1,

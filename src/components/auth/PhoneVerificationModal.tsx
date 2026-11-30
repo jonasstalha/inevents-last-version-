@@ -287,7 +287,7 @@ const styles = StyleSheet.create({
     maxWidth: 400,
   },
   modalContent: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 20,
     padding: 0,
     elevation: 5,
@@ -307,13 +307,13 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#1f2937',
+    color: '#042C57',
   },
   closeButton: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#f3f4f6',
+    backgroundColor: '#FFFFF0',
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -346,7 +346,7 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#374151',
+    color: '#042C57',
     marginBottom: 8,
   },
   input: {
@@ -357,10 +357,10 @@ const styles = StyleSheet.create({
     fontSize: 18,
     textAlign: 'center',
     letterSpacing: 2,
-    backgroundColor: '#f9fafb',
+    backgroundColor: '#FFFFF0',
   },
   button: {
-    backgroundColor: '#6366f1',
+    backgroundColor: '#4C4EC7',
     borderRadius: 12,
     padding: 16,
     alignItems: 'center',
@@ -382,7 +382,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   resendText: {
-    color: '#6366f1',
+    color: '#4C4EC7',
     fontSize: 14,
     fontWeight: '500',
   },

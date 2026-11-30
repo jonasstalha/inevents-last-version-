@@ -13,7 +13,8 @@ const STATUS_STYLES: Record<OrderStatus, { background: string; color: string }> 
   confirmed: { background: '#d1fae5', color: '#0f766e' },
   rejected: { background: '#fee2e2', color: '#991b1b' },
   completed: { background: '#dbeafe', color: '#1e3a8a' },
-  counter_offered: { background: '#e0e7ff', color: '#3730a3' },
+  counter_offered: { background: '#FFFFF0', color: '#3730a3' },
+  cancelled: { background: '#f3f4f6', color: '#4b5563' },
 };
 
 export const OrderStatusBadge: React.FC<OrderStatusBadgeProps> = ({ status }) => {

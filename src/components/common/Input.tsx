@@ -36,7 +36,7 @@ export const Input: React.FC<InputProps> = ({
         style={[
           styles.inputContainer,
           isFocused && styles.focused,
-          error && styles.error,
+          !!error && styles.error,
         ]}
       >
         {leftIcon && <View style={styles.leftIcon}>{leftIcon}</View>}
@@ -44,7 +44,7 @@ export const Input: React.FC<InputProps> = ({
         <TextInput
           style={[
             styles.input,
-            leftIcon && styles.inputWithLeftIcon,
+            !!leftIcon && styles.inputWithLeftIcon,
             secureTextEntry && styles.inputWithRightIcon,
             style,
           ]}

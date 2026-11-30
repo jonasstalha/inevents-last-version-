@@ -90,6 +90,7 @@ import {
     collection,
     doc,
     getDoc,
+    getCountFromServer,
     getDocs,
     getFirestore,
     limit,
@@ -105,7 +106,11 @@ import { uploadServiceImages, uploadServiceVideo } from './storageService';
 /**
  * Add a new service to Firestore under the artist's account with proper validation
  */
-export const addServiceToFirebase = async (artistId: string, service: ServiceData, serviceId?: string) => {
+export const addServiceToFirebase = async (
+  artistId: string,
+  service: ServiceData,
+  serviceId?: string,
+): Promise<ServiceData & { id: string }> => {
   try {
     console.log('[addServiceToFirebase] Called with artistId:', artistId);
     console.log('[addServiceToFirebase] Service data:', service);
@@ -146,7 +151,13 @@ export const addServiceToFirebase = async (artistId: string, service: ServiceDat
     
     // First, create the service in Firestore to get the ID
     // Don't include images/video fields in initial creation - they will be added after upload
-    const { images: _, video: __, videos: ___, ...serviceWithoutMedia } = service;
+    const {
+      images: _images,
+      thumbnails: _thumbnails,
+      video: _video,
+      videos: _videos,
+      ...serviceWithoutMedia
+    } = service;
     const newService = {
       ...serviceWithoutMedia,
       // Format or clean fields
@@ -178,125 +189,115 @@ export const addServiceToFirebase = async (artistId: string, service: ServiceDat
       console.log('[addServiceToFirebase] Service added with generated ID:', docRef.id);
     }
     
-    // Start image uploads before video uploads so the transfers overlap.
-    const imageUploadPromise = (async () => {
-      let imageUrls: string[] = [];
-      if (service.images && service.images.length > 0) {
-        console.log('[addServiceToFirebase] Uploading images to Firebase Storage...');
-        console.log('[addServiceToFirebase] Image URIs:', service.images);
+    void (async () => {
+      try {
+        const imageUploadPromise = (async () => {
+          let uploadedImages: { images: string[]; thumbnails: Array<string | null> } = {
+            images: [],
+            thumbnails: [],
+          };
+          if (service.images && service.images.length > 0) {
+            const allAreUrls = service.images.every((uri: string) =>
+              typeof uri === 'string' && (uri.startsWith('http://') || uri.startsWith('https://')),
+            );
+            if (allAreUrls) {
+              uploadedImages = {
+                images: service.images as string[],
+                thumbnails: service.thumbnails || Array(service.images.length).fill(null),
+              };
+            } else {
+              const imageAssets = service.images.map((uri, index) => ({
+                uri,
+                width: 0,
+                height: 0,
+                type: 'image' as const,
+                fileName: `image_${index}.jpg`,
+              }));
+              uploadedImages = await uploadServiceImages(imageAssets, artistId, docRef.id);
+            }
+          }
+          return uploadedImages;
+        })();
 
-        try {
-          // If the image URIs are already remote download URLs, skip re-upload
-          const allAreUrls = service.images.every((u: string) => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://')));
+        let videoUrl: string | undefined;
+        if (service.video) {
+          const videoAsset = {
+            uri: service.video,
+            width: 0,
+            height: 0,
+            type: 'video' as const,
+            fileName: 'service_video.mp4',
+          };
+          videoUrl = await uploadServiceVideo(videoAsset, artistId, docRef.id);
+        }
+
+        const videoUrls: string[] = [];
+        if (Array.isArray(service.videos) && service.videos.length > 0) {
+          const allAreUrls = service.videos.every((uri: string) =>
+            typeof uri === 'string' && (uri.startsWith('http://') || uri.startsWith('https://')),
+          );
           if (allAreUrls) {
-            console.log('[addServiceToFirebase] Images are already URLs; skipping upload');
-            imageUrls = service.images as string[];
+            videoUrls.push(...service.videos as string[]);
           } else {
-            // Convert image URIs to ImagePickerAsset format for uploadServiceImages
-            const imageAssets = service.images.map((uri, index) => ({
-              uri,
-              width: 0,
-              height: 0,
-              type: 'image' as const,
-              fileName: `image_${index}.jpg`,
-            }));
-            imageUrls = await uploadServiceImages(imageAssets, artistId, serviceId || docRef.id);
-            console.log('[addServiceToFirebase] Images uploaded successfully, URLs:', imageUrls);
+            for (let index = 0; index < service.videos.length; index += 1) {
+              videoUrls.push(await uploadServiceVideo({
+                uri: service.videos[index],
+                width: 0,
+                height: 0,
+                type: 'video',
+                fileName: `service_video_${index}.mp4`,
+              }, artistId, docRef.id));
+            }
           }
-        } catch (uploadError) {
-          console.error('[addServiceToFirebase] Error uploading images:', uploadError);
-          // Don't throw - service was created, just without images
         }
-      } else {
-        console.log('[addServiceToFirebase] No images to upload');
+
+        const uploadedImages = await imageUploadPromise;
+        const updateData: {
+          images?: string[];
+          thumbnails?: Array<string | null>;
+          image?: string;
+          cover?: string;
+          video?: string;
+          videos?: string[];
+        } = {};
+        if (uploadedImages.images.length > 0) {
+          updateData.images = uploadedImages.images;
+          updateData.thumbnails = uploadedImages.thumbnails;
+          updateData.image = uploadedImages.images[0];
+          updateData.cover = uploadedImages.images[0];
+        }
+        if (videoUrl) updateData.video = videoUrl;
+        if (videoUrls.length > 0) {
+          updateData.videos = videoUrls;
+          if (!updateData.video) updateData.video = videoUrls[0];
+        }
+
+        if (Object.keys(updateData).length > 0) {
+          await updateDoc(docRef, updateData);
+          console.log('[addServiceToFirebase] Background media upload completed:', docRef.id);
+        }
+      } catch (mediaError) {
+        console.error('[addServiceToFirebase] Background service media upload failed:', mediaError);
       }
-      return imageUrls;
     })();
-    
-    // Upload video if provided
-    let videoUrl: string | undefined;
-    if (service.video) {
-      console.log('[addServiceToFirebase] Uploading single video to Firebase Storage...');
-      try {
-        const videoAsset = {
-          uri: service.video,
-          width: 0,
-          height: 0,
-          type: 'video' as const,
-          fileName: 'service_video.mp4',
-        };
-        
-        videoUrl = await uploadServiceVideo(videoAsset, artistId, docRef.id);
-        console.log('[addServiceToFirebase] Video uploaded successfully, URL:', videoUrl);
-      } catch (uploadError) {
-        console.error('[addServiceToFirebase] Error uploading video:', uploadError);
-        // Don't throw - service was created, just without video
-      }
-    } else {
-      console.log('[addServiceToFirebase] No single video to upload');
-    }
 
-    // Upload multiple videos if provided
-    let videoUrls: string[] = [];
-    if (service.videos && Array.isArray(service.videos) && service.videos.length > 0) {
-      console.log('[addServiceToFirebase] Uploading multiple videos to Firebase Storage...');
-      try {
-        const allAreUrls = service.videos.every((u: string) => typeof u === 'string' && (u.startsWith('http://') || u.startsWith('https://')));
-        if (allAreUrls) {
-          console.log('[addServiceToFirebase] Videos are already URLs; skipping upload');
-          videoUrls = service.videos as string[];
-        } else {
-          for (let index = 0; index < service.videos.length; index++) {
-            const uri = service.videos[index];
-            const videoAsset = {
-              uri,
-              width: 0,
-              height: 0,
-              type: 'video' as const,
-              fileName: `service_video_${index}.mp4`,
-            };
-            const uploadedUrl = await uploadServiceVideo(videoAsset, artistId, docRef.id);
-            videoUrls.push(uploadedUrl);
-          }
-          console.log('[addServiceToFirebase] Multiple videos uploaded successfully, URLs:', videoUrls);
-        }
-      } catch (uploadError) {
-        console.error('[addServiceToFirebase] Error uploading multiple videos:', uploadError);
-        // Don't throw - service was created, just without videos
-      }
-    } else {
-      console.log('[addServiceToFirebase] No videos array to upload');
-    }
-
-    const imageUrls = await imageUploadPromise;
-
-    // Update the service document with media URLs
-    const updateData: any = {};
-    if (imageUrls.length > 0) {
-      updateData.images = imageUrls;
-      updateData.image = imageUrls[0];
-      updateData.cover = imageUrls[0];
-    }
-    if (videoUrl) {
-      updateData.video = videoUrl;
-    }
-    if (videoUrls.length > 0) {
-      updateData.videos = videoUrls;
-      if (!updateData.video) {
-        updateData.video = videoUrls[0];
-      }
-    }
-
-    if (Object.keys(updateData).length > 0) {
-      await updateDoc(docRef, updateData);
-      console.log('[addServiceToFirebase] Service document updated with media URLs');
-    }
-    
-    // Return the created service with its ID and all media URLs
-    return { 
-      id: docRef.id, 
-      ...newService, 
-      ...updateData 
+    return {
+      ...service,
+      ...artistInfo,
+      id: docRef.id,
+      createdAt: service.createdAt || new Date(),
+      updatedAt: service.updatedAt || new Date(),
+      status: 'active',
+      visibility: 'public',
+      images: (service.images || []).filter((uri) =>
+        typeof uri === 'string' && (uri.startsWith('http://') || uri.startsWith('https://')),
+      ),
+      video: service.video?.startsWith('http://') || service.video?.startsWith('https://')
+        ? service.video
+        : undefined,
+      videos: (service.videos || []).filter((uri) =>
+        typeof uri === 'string' && (uri.startsWith('http://') || uri.startsWith('https://')),
+      ),
     };
   } catch (error) {
     console.error('[addServiceToFirebase] Error adding service to Firebase:', error);
@@ -311,6 +312,31 @@ export const addServiceToFirebase = async (artistId: string, service: ServiceDat
 import { Artist } from '../models/types';
 
 const db = getFirestore();
+
+export const fetchArtistCountFromFirebase = async (): Promise<number> => {
+  const snapshot = await getCountFromServer(
+    query(collection(db, 'users'), where('role', '==', 'artist')),
+  );
+  return snapshot.data().count;
+};
+
+const getStoredArtistRating = (data: Record<string, unknown>): number => {
+  for (const value of [data.averageRating, data.avgRating, data.rating]) {
+    if (value === null || value === undefined || value === '') continue;
+    const rating = Number(value);
+    if (Number.isFinite(rating) && rating > 0 && rating <= 5) return rating;
+  }
+  return 0;
+};
+
+const getStoredArtistRatingCount = (data: Record<string, unknown>): number => {
+  for (const value of [data.ratingCount, data.reviewCount, data.reviewsCount, data.totalRatings]) {
+    if (value === null || value === undefined || value === '') continue;
+    const count = Number(value);
+    if (Number.isFinite(count) && count > 0) return Math.floor(count);
+  }
+  return 0;
+};
 
 /**
  * Fetch all users with role 'artist' from Firebase
@@ -352,7 +378,8 @@ export const fetchArtistsFromFirebase = async (): Promise<Artist[]> => {
         bio: generateArtistBio(userData.specialization, userData),
         storeId: userData.storeId || `store-${doc.id}`,
         storeName: userData.storeName || '',
-        rating: userData.rating || generateRandomRating(),
+        rating: getStoredArtistRating(userData),
+        ratingCount: getStoredArtistRatingCount(userData),
         categories: parseCategories(userData.specialization, userData.categories),
         location: formatLocation(userData.region, userData.location, userData.city, userData.country),
         featured: userData.featured || userData.isVerified || Math.random() > 0.7,
@@ -452,7 +479,8 @@ export const fetchArtistById = async (artistId: string): Promise<Artist | null> 
       phoneNumber: userData.phoneNumber || userData.phone || '',
       bio: generateArtistBio(userData.specialization, userData),
       storeId: userData.storeId || `store-${artistSnapshot.id}`,
-      rating: userData.rating || generateRandomRating(),
+      rating: getStoredArtistRating(userData),
+      ratingCount: getStoredArtistRatingCount(userData),
       categories: parseCategories(userData.specialization, userData.categories),
       location: formatLocation(userData.region, userData.location, userData.city, userData.country),
       featured: userData.featured || userData.isVerified || Math.random() > 0.7,
@@ -587,13 +615,6 @@ const formatLocation = (region?: string, location?: string, city?: string, count
   }
   
   return locationParts.slice(0, 2).join(', '); // Limit to 2 parts for cleaner display
-};
-
-/**
- * Generate random rating between 4.0 and 5.0
- */
-const generateRandomRating = (): number => {
-  return Math.round((4.0 + Math.random() * 1.0) * 10) / 10;
 };
 
 /**

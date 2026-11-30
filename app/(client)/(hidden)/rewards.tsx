@@ -95,7 +95,16 @@ export default function RewardsScreen() {
         <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
       }
     >
-      <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
+      <TouchableOpacity
+        style={styles.backButton}
+        onPress={() => {
+          if (router.canGoBack()) {
+            router.back();
+          } else {
+            router.replace('/(client)/(tabs)/profile');
+          }
+        }}
+      >
         <FontAwesome5 name="arrow-left" size={18} color={Theme.colors.primary} />
         <Text style={styles.backText}>Back</Text>
       </TouchableOpacity>
@@ -143,32 +152,32 @@ export default function RewardsScreen() {
           <View style={styles.earningItem}>
             <FontAwesome5 name="ticket-alt" size={18} color={Theme.colors.textDark} style={styles.earningIcon} />
             <Text style={styles.earningAction}>Buy tickets</Text>
-            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.TICKET_POINTS} pts</Text>
+            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.ticketPoints} pts</Text>
           </View>
           <View style={styles.earningItem}>
             <FontAwesome5 name="shopping-bag" size={18} color={Theme.colors.textDark} style={styles.earningIcon} />
             <Text style={styles.earningAction}>Place orders</Text>
-            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.ORDER_POINTS} pts</Text>
+            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.orderPoints} pts</Text>
           </View>
           <View style={styles.earningItem}>
             <FontAwesome5 name="tools" size={18} color={Theme.colors.textDark} style={styles.earningIcon} />
             <Text style={styles.earningAction}>Service orders</Text>
-            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.SERVICE_ORDER_POINTS} pts</Text>
+            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.serviceOrderPoints} pts</Text>
           </View>
           <View style={styles.earningItem}>
             <FontAwesome5 name="star" size={18} color={Theme.colors.textDark} style={styles.earningIcon} />
             <Text style={styles.earningAction}>Custom orders</Text>
-            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.CUSTOM_ORDER_POINTS} pts</Text>
+            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.customOrderPoints} pts</Text>
           </View>
           <View style={styles.earningItem}>
             <FontAwesome5 name="comment" size={18} color={Theme.colors.textDark} style={styles.earningIcon} />
             <Text style={styles.earningAction}>Write reviews</Text>
-            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.REVIEW_POINTS} pts</Text>
+            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.reviewPoints} pts</Text>
           </View>
           <View style={styles.earningItem}>
             <FontAwesome5 name="user-friends" size={18} color={Theme.colors.textDark} style={styles.earningIcon} />
             <Text style={styles.earningAction}>Refer friends</Text>
-            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.REFERRAL_POINTS} pts</Text>
+            <Text style={styles.earningPoints}>+{REWARDS_CONFIG.referralPoints} pts</Text>
           </View>
         </View>
       </Card>

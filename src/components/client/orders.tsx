@@ -38,7 +38,7 @@ export default function OrdersScreen() {
   const renderEmptyList = () => (
     <View style={styles.emptyContainer}>
       <Text style={styles.emptyText}>No orders found</Text>
-      <TouchableOpacity onPress={() => router.push('/(client)')}>
+      <TouchableOpacity onPress={() => router.push('/(client)/(tabs)/home')}>
         <Text style={styles.browseLink}>Browse artists</Text>
       </TouchableOpacity>
     </View>
@@ -69,7 +69,9 @@ export default function OrdersScreen() {
         contentContainerStyle={styles.listContainer}
         ListEmptyComponent={renderEmptyList}
         renderItem={({ item }) => {
-          const gig = getGigById(item.gigId);
+          const gigId = item.gigId || item.serviceId;
+          if (!gigId) return null;
+          const gig = getGigById(gigId);
           if (!gig) return null;
           return <OrderCard order={item} gig={gig} onPress={handleOrderPress} />;
         }}

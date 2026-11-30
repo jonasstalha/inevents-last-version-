@@ -1,4 +1,5 @@
 import { collection, doc, getCountFromServer, getDoc, getDocs, getFirestore, query, where } from 'firebase/firestore';
+import type { FetchedServiceResult } from './firebaseTypes';
 import { MarketplaceServiceSummary, searchMarketplace } from './marketplaceSearchService';
 import app from './firebaseConfig';
 
@@ -60,8 +61,9 @@ export const fetchAllServicesFromFirebase = async () => {
           comments.push({ id: commentDoc.id, ...commentData });
           
           // Only count valid ratings (1-5)
-          if (typeof commentData.rating === 'number' && commentData.rating >= 1 && commentData.rating <= 5) {
-            totalRating += commentData.rating;
+          const rating = Number(commentData.rating ?? commentData.stars ?? commentData.score);
+          if (Number.isFinite(rating) && rating >= 1 && rating <= 5) {
+            totalRating += rating;
             totalRaters++;
           }
         });
@@ -106,7 +108,10 @@ export const fetchAllServicesFromFirebase = async () => {
 };
 
 // Fetch a specific service by its ID
-export const fetchServiceByIdFromFirebase = async (serviceId: string, ownerId?: string) => {
+export const fetchServiceByIdFromFirebase = async (
+  serviceId: string,
+  ownerId?: string,
+): Promise<FetchedServiceResult> => {
   const db = getFirestore(app);
   let resolvedOwnerId = ownerId;
 
@@ -135,7 +140,7 @@ export const fetchServiceByIdFromFirebase = async (serviceId: string, ownerId?: 
     ? normalizeExtrasValue(serviceData.extraServices)
     : normalizedExtras;
 
-  let comments: Array<{ id: string; [key: string]: any }> = [];
+  let comments: Array<{ id: string; [field: string]: unknown }> = [];
   try {
     const commentsSnap = await getDocs(collection(serviceRef, 'comments'));
     comments = commentsSnap.docs.map((comment) => ({

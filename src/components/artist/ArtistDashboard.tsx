@@ -4,7 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { getAuth } from 'firebase/auth';
 import { collection, doc, onSnapshot, orderBy, query, updateDoc } from 'firebase/firestore';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, Animated, Image, Modal, Platform, ScrollView, StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '../../context/AuthContext';
@@ -12,7 +12,6 @@ import { fetchServicesByArtistId } from '../../firebase/artistServices';
 import { addServiceToFirebase, addTicketToFirebase, fetchArtistById } from '../../firebase/artistsService';
 import { fetchServiceByIdFromFirebase } from '../../firebase/fetchAllServices';
 import { db } from '../../firebase/firebaseConfig';
-import uploadServiceImage from '../../firebase/uploadServiceImage';
 import AnalyticsPage from './AnalyticsPage';
 import { useArtistStore } from './ArtistStore';
 import CalendarPage from './CalendarPage';
@@ -63,9 +62,6 @@ const ArtistMobileApp = () => {
   const [activeTab, setActiveTab] = useState('home');
   const [showCategoryDropdown, setShowCategoryDropdown] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<{ type: string; name: string } | null>(null);
-  const [notificationList, setNotificationList] = useState<any[]>([]);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [showNotificationModal, setShowNotificationModal] = useState(false);
   const [credits, setCredits] = useState(0);
   const [walletBalance, setWalletBalance] = useState(0.00);
   const [showAddFundsModal, setShowAddFundsModal] = useState(false);
@@ -85,6 +81,7 @@ const ArtistMobileApp = () => {
 
   // Fetch real artist profile on mount
   useEffect(() => {
+    console.info('[native-diag] artist-dashboard:profile-load:start');
     const fetchProfile = async () => {
       const auth = getAuth();
       const user = auth.currentUser;
@@ -95,7 +92,9 @@ const ArtistMobileApp = () => {
       setProfileLoading(true);
       try {
         console.log('Fetching artist with ID:', user.uid, 'from Firebase...');
+        console.info('[native-diag] artist-dashboard:firestore-profile-fetch:start');
         const artist = await fetchArtistById(user.uid);
+        console.info('[native-diag] artist-dashboard:firestore-profile-fetch:complete', { found: Boolean(artist) });
         console.log('Processing artist:', artist?.name);
         if (artist) {
           const artistData = artist as any;
@@ -110,6 +109,7 @@ const ArtistMobileApp = () => {
         }
       } catch (e) {
         console.error('Error fetching artist profile:', e);
+        console.error('[native-diag] artist-dashboard:firestore-profile-fetch:failed', e);
         // Keep authenticated profile data visible if the artist lookup fails.
         setArtistProfile({
           name: authUser?.name || user.displayName || '',
@@ -132,35 +132,6 @@ const ArtistMobileApp = () => {
       setHasGivenStarterCredits(true);
     }
   }, [hasGivenStarterCredits, authUser?.name]);
-
-  // Real-time notifications listener
-  const currentUserId = getAuth().currentUser?.uid;
-  useEffect(() => {
-    const uid = getAuth().currentUser?.uid;
-    if (!uid) return;
-    const notifQuery = query(
-      collection(db, 'users', uid, 'notifications'),
-      orderBy('createdAt', 'desc'),
-    );
-    const unsub = onSnapshot(notifQuery, (snap) => {
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() as any }));
-      setNotificationList(list);
-      setUnreadCount(list.filter((n: any) => !n.isRead).length);
-    }, (err) => console.warn('[notifications] listen error:', err));
-    return unsub;
-  }, [currentUserId]);
-
-  const handleOpenNotifications = useCallback(() => {
-    setShowNotificationModal(true);
-    // Mark all unread as read
-    const uid = getAuth().currentUser?.uid;
-    if (!uid) return;
-    notificationList.forEach((n: any) => {
-      if (!n.isRead) {
-        updateDoc(doc(db, 'users', uid, 'notifications', n.id), { isRead: true }).catch(() => {});
-      }
-    });
-  }, [notificationList]);
 
   const handleAddFunds = () => {
     setShowAddFundsModal(true);
@@ -221,7 +192,7 @@ const ArtistMobileApp = () => {
 
         // Also populate individual states
         setServiceImages(serviceToEdit.images || []);
-        setServiceLocation({ city: serviceToEdit.city || '' });
+        setServiceLocation({ region: '', city: serviceToEdit.city || '' });
         // Load extras/addOns into local state
         setAddOns(serviceToEdit.extras || serviceToEdit.addOns || [{ name: '', price: '', type: 'checkbox' }]);
 
@@ -275,11 +246,10 @@ const ArtistMobileApp = () => {
     tags: '',
   });
   const [serviceImages, setServiceImages] = useState<string[]>([]);
-  const [isUploadingImages, setIsUploadingImages] = useState(false);
   const [serviceOptions, setServiceOptions] = useState([
     { title: '', price: '', description: '' }
   ]);
-  const [serviceLocation, setServiceLocation] = useState({ city: '' });
+  const [serviceLocation, setServiceLocation] = useState({ region: '', city: '' });
   const [showCreateServiceModal, setShowCreateServiceModal] = useState(false);
   const [showRegionModal, setShowRegionModal] = useState(false);
   const [showCityModal, setShowCityModal] = useState(false);
@@ -314,7 +284,7 @@ const ArtistMobileApp = () => {
   const [addOns, setAddOns] = useState([
     { name: '', price: '', type: 'checkbox' },
   ]);
-  const [addOnsPending, setAddOnsPending] = useState<{ name?: string; price?: string }>({ name: '', price: '' });
+  const [addOnsPending, setAddOnsPending] = useState<{ name: string; price: string }>({ name: '', price: '' });
   const [isAvailable, setIsAvailable] = useState(true);
   const [minQuantity, setMinQuantity] = useState('1');
   const [maxQuantity, setMaxQuantity] = useState('10');
@@ -331,11 +301,13 @@ const ArtistMobileApp = () => {
 
   // Image picker for service images
   const pickServiceImage = async () => {
+    console.info('[native-diag] artist-dashboard:image-picker:start');
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['images'],
       allowsMultipleSelection: true,
       quality: 0.7,
     });
+    console.info('[native-diag] artist-dashboard:image-picker:complete', { canceled: result.canceled });
     if (!result.canceled && result.assets && result.assets.length > 0) {
       // Keep local URIs for preview; actual upload happens in addService()
       setServiceImages([...serviceImages, ...result.assets.map(a => a.uri)]);
@@ -446,6 +418,7 @@ const ArtistMobileApp = () => {
         description: opt.description,
       })),
       location: serviceLocation.city || 'Unknown City',
+      locationName: serviceLocation.city || 'Unknown City',
       city: serviceLocation.city || 'Unknown City',
       items: serviceOptions.map(opt => ({
         id: Date.now().toString() + Math.random(),
@@ -459,33 +432,8 @@ const ArtistMobileApp = () => {
       artistId: currentUser.uid,
     };
     try {
-      let result: any = null;
-      // If there are local images, upload them first and replace local URIs with download URLs
-      if (serviceImages && serviceImages.length > 0) {
-        setIsUploadingImages(true);
-        const generatedServiceId = `${Date.now()}-${Math.random().toString(36).slice(2,9)}`;
-        try {
-          console.log('Uploading images before creating service...', { count: serviceImages.length });
-          const uploaded = await Promise.all(serviceImages.map(uri => uploadServiceImage(uri, currentUser.uid, generatedServiceId)));
-          console.log('Images uploaded, URLs:', uploaded);
-          serviceData.images = uploaded;
-          (serviceData as any).image = uploaded[0] || '';
-          (serviceData as any).cover = uploaded[0] || '';
-          // Pass the same generated ID so storage path matches service doc
-          var serviceIdToUse = generatedServiceId;
-        } catch (uploadErr) {
-          console.error('Error uploading images before creating service:', uploadErr);
-          Alert.alert('Image Upload Error', 'Failed to upload images. Please try again.');
-          return;
-        } finally {
-          setIsUploadingImages(false);
-        }
-        console.log('Attempting to add service to Firebase with uploaded images:', serviceData);
-        result = await addServiceToFirebase(currentUser.uid, serviceData, serviceIdToUse);
-      } else {
-        console.log('Attempting to add service to Firebase:', serviceData);
-        result = await addServiceToFirebase(currentUser.uid, serviceData);
-      }
+      console.log('Publishing service before uploading media:', serviceData);
+      const result = await addServiceToFirebase(currentUser.uid, serviceData);
       console.log('Service added to Firebase result:', result);
       Alert.alert('Success', 'Service added to Firebase!');
       addGig({
@@ -523,7 +471,7 @@ const ArtistMobileApp = () => {
       });
       setServiceImages([]);
       setServiceOptions([{ title: '', price: '', description: '' }]);
-      setServiceLocation({ city: '' });
+      setServiceLocation({ region: '', city: '' });
       setAddOns([{ name: '', price: '', type: 'checkbox' }]);
       setSelectedCategory(null);
     } catch (error) {
@@ -618,7 +566,7 @@ const ArtistMobileApp = () => {
       {/* Profile Preview */}
       <View style={styles.profileCard}>
         <LinearGradient
-          colors={['#6a0dad', '#4a148c']}
+          colors={['#4C4EC7', '#4C4EC7']}
           style={styles.profileGradient}
         >
           <View style={styles.profileHeader}>
@@ -626,14 +574,6 @@ const ArtistMobileApp = () => {
               <Text style={{ color: '#fff', fontSize: 18 }}>Loading profile...</Text>
             ) : (
               <>
-                <TouchableOpacity style={styles.notifBell} onPress={handleOpenNotifications}>
-                  <Ionicons name="notifications" size={22} color="#fff" />
-                  {unreadCount > 0 && (
-                    <View style={styles.notifBadge}>
-                      <Text style={styles.notifBadgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
-                    </View>
-                  )}
-                </TouchableOpacity>
                 <Image 
                   source={{ uri: artistProfile.image || 'https://ui-avatars.com/api/?name=Artist' }} 
                   style={styles.profileImage}
@@ -676,9 +616,16 @@ const ArtistMobileApp = () => {
           </View>
           <TouchableOpacity 
             style={styles.viewProfileButton}
-            onPress={() => router.push('/(artist)/public-profile')}
+            onPress={() => router.push('/artist-profile')}
           >
             <Text style={styles.viewProfileText}>👁️ View Public Profile</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.manageServicesButton}
+            onPress={() => router.push('/(artist)/public-profile')}
+          >
+            <Ionicons name="create-outline" size={18} color="#4C4EC7" />
+            <Text style={styles.manageServicesText}>Manage Services</Text>
           </TouchableOpacity>
         </LinearGradient>
       </View>
@@ -712,7 +659,7 @@ const ArtistMobileApp = () => {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContainer}>
             <LinearGradient
-              colors={['#6a0dad', '#4a148c']}
+              colors={['#4C4EC7', '#4C4EC7']}
               style={styles.modalGradient}
             >
               <View style={styles.modalHeader}>
@@ -729,7 +676,7 @@ const ArtistMobileApp = () => {
             <View style={styles.modalBody}>
               <View style={styles.modalIconContainer}>
                 <View style={styles.modalIcon}>
-                  <Ionicons name="card" size={40} color="#6a0dad" />
+                  <Ionicons name="card" size={40} color="#4C4EC7" />
                 </View>
               </View>
               
@@ -739,15 +686,15 @@ const ArtistMobileApp = () => {
               
               <View style={styles.modalFeatures}>
                 <View style={styles.featureItem}>
-                  <Ionicons name="checkmark-circle" size={20} color="#34c759" />
+                  <Ionicons name="checkmark-circle" size={20} color="#04F188" />
                   <Text style={styles.featureText}>Secure payment processing</Text>
                 </View>
                 <View style={styles.featureItem}>
-                  <Ionicons name="checkmark-circle" size={20} color="#34c759" />
+                  <Ionicons name="checkmark-circle" size={20} color="#04F188" />
                   <Text style={styles.featureText}>Multiple payment methods</Text>
                 </View>
                 <View style={styles.featureItem}>
-                  <Ionicons name="checkmark-circle" size={20} color="#34c759" />
+                  <Ionicons name="checkmark-circle" size={20} color="#04F188" />
                   <Text style={styles.featureText}>Instant wallet updates</Text>
                 </View>
               </View>
@@ -759,39 +706,6 @@ const ArtistMobileApp = () => {
                 <Text style={styles.modalButtonText}>Got it!</Text>
               </TouchableOpacity>
             </View>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Notifications Modal */}
-      <Modal visible={showNotificationModal} animationType="slide" transparent onRequestClose={() => setShowNotificationModal(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContainer, { maxHeight: '80%' }]}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' }}>
-              <Text style={{ fontSize: 18, fontWeight: '700', color: '#111' }}>Notifications</Text>
-              <TouchableOpacity onPress={() => setShowNotificationModal(false)}>
-                <Ionicons name="close" size={24} color="#666" />
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={{ padding: 16 }}>
-              {notificationList.length === 0 ? (
-                <View style={{ padding: 40, alignItems: 'center' }}>
-                  <Ionicons name="notifications-off" size={48} color="#ddd" />
-                  <Text style={{ marginTop: 12, fontSize: 15, color: '#bbb' }}>No notifications yet</Text>
-                </View>
-              ) : notificationList.map((n: any) => (
-                <TouchableOpacity key={n.id} style={{ flexDirection: 'row', paddingVertical: 12, borderBottomWidth: 0.5, borderBottomColor: '#f0f0f0', opacity: n.isRead ? 0.6 : 1 }} onPress={() => setShowNotificationModal(false)}>
-                  <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: n.isRead ? '#f0f0f0' : '#eef2ff', justifyContent: 'center', alignItems: 'center', marginRight: 12 }}>
-                    <Ionicons name={n.isRead ? 'notifications-off' : 'notifications'} size={20} color={n.isRead ? '#999' : '#6a0dad'} style={{ marginTop: -5 }} />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 14, fontWeight: n.isRead ? '400' : '600', color: '#111' }}>{n.title}</Text>
-                    <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{n.body}</Text>
-                    <Text style={{ fontSize: 10, color: '#bbb', marginTop: 4 }}>{n.createdAt?.toDate?.()?.toLocaleDateString() || ''}</Text>
-                  </View>
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -809,13 +723,13 @@ const ArtistMobileApp = () => {
 
               <Text style={styles.inputLabel}>Region</Text>
               <TouchableOpacity style={[styles.dropdownButtonCompact, { justifyContent: 'space-between' }]} onPress={() => setShowRegionModal(true)}>
-                <Text style={serviceLocation.region ? { color: '#111' } : { color: '#777' }}>{(serviceLocation as any).region || 'Select a region'}</Text>
+                <Text style={serviceLocation.region ? { color: '#042C57' } : { color: '#777' }}>{serviceLocation.region || 'Select a region'}</Text>
                 <Ionicons name="chevron-down" size={18} color="#777" />
               </TouchableOpacity>
 
               <Text style={styles.inputLabel}>City</Text>
-              <TouchableOpacity style={[styles.dropdownButtonCompact, { justifyContent: 'space-between' }]} onPress={() => { if (!(serviceLocation as any).region) { setServiceError('Select a region first'); return; } setShowCityModal(true); }}>
-                <Text style={(serviceLocation as any).city ? { color: '#111' } : { color: '#777' }}>{(serviceLocation as any).city || 'Select a city'}</Text>
+              <TouchableOpacity style={[styles.dropdownButtonCompact, { justifyContent: 'space-between' }]} onPress={() => { if (!serviceLocation.region) { setServiceError('Select a region first'); return; } setShowCityModal(true); }}>
+                <Text style={serviceLocation.city ? { color: '#042C57' } : { color: '#777' }}>{serviceLocation.city || 'Select a city'}</Text>
                 <Ionicons name="chevron-down" size={18} color="#777" />
               </TouchableOpacity>
 
@@ -841,7 +755,7 @@ const ArtistMobileApp = () => {
               </View>
               <View style={{ flexDirection: 'row', marginTop: 8 }}>
                 <TouchableOpacity onPress={() => { if (!addOnsPending || !addOnsPending.name) { Alert.alert('Missing', 'Enter extra name'); return; } setAddOns([...addOns, { name: addOnsPending.name, price: addOnsPending.price, type: 'checkbox' }]); setAddOnsPending({ name: '', price: '' }); }} style={{ marginRight: 12 }}>
-                  <Text style={{ color: '#667eea' }}>Add Extra</Text>
+                  <Text style={{ color: '#4C4EC7' }}>Add Extra</Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={() => { setShowCreateServiceModal(false); }}>
                   <Text style={{ color: '#666' }}>Cancel</Text>
@@ -849,7 +763,7 @@ const ArtistMobileApp = () => {
               </View>
             </ScrollView>
             <TouchableOpacity style={[styles.submitButton]} onPress={async () => { await addService(); setShowCreateServiceModal(false); }}>
-              <LinearGradient colors={['#667eea', '#764ba2']} style={styles.submitButtonGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
+              <LinearGradient colors={['#4C4EC7', '#4C4EC7']} style={styles.submitButtonGradient} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }}>
                 <Ionicons name="add-circle" size={20} color="#fff" />
                 <Text style={styles.submitButtonText}>Create Service</Text>
               </LinearGradient>
@@ -864,7 +778,7 @@ const ArtistMobileApp = () => {
           <View style={styles.modalContentList}>
             <ScrollView>
               {MOROCCAN_REGIONS.map(r => (
-                <TouchableOpacity key={r} style={styles.modalOption} onPress={() => { setServiceLocation(prev => ({ ...(prev as any), region: r, city: '' })); setShowRegionModal(false); setServiceError(''); }}>
+                <TouchableOpacity key={r} style={styles.modalOption} onPress={() => { setServiceLocation(prev => ({ ...prev, region: r, city: '' })); setShowRegionModal(false); setServiceError(''); }}>
                   <Text style={styles.modalOptionText}>{r}</Text>
                 </TouchableOpacity>
               ))}
@@ -878,8 +792,8 @@ const ArtistMobileApp = () => {
         <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={() => setShowCityModal(false)}>
           <View style={styles.modalContentList}>
             <ScrollView>
-              {((MOROCCAN_CITIES as any)[(serviceLocation as any).region] || []).map(c => (
-                <TouchableOpacity key={c} style={styles.modalOption} onPress={() => { setServiceLocation(prev => ({ ...(prev as any), city: c })); setShowCityModal(false); setServiceError(''); }}>
+              {(MOROCCAN_CITIES[serviceLocation.region] || []).map(c => (
+                <TouchableOpacity key={c} style={styles.modalOption} onPress={() => { setServiceLocation(prev => ({ ...prev, city: c })); setShowCityModal(false); setServiceError(''); }}>
                   <Text style={styles.modalOptionText}>{c}</Text>
                 </TouchableOpacity>
               ))}
@@ -974,7 +888,7 @@ const ArtistMobileApp = () => {
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Profile Settings</Text>
           <TouchableOpacity style={styles.settingItem} onPress={() => router.push(settingsPaths.profile)}>
-            <Ionicons name="person" size={24} color="#6a0dad" />
+            <Ionicons name="person" size={24} color="#4C4EC7" />
             <View style={styles.settingInfo}>
               <Text style={styles.settingLabel}>Edit Profile</Text>
               <Text style={styles.settingDescription}>Update your profile information</Text>
@@ -982,7 +896,7 @@ const ArtistMobileApp = () => {
             <Ionicons name="chevron-forward" size={24} color="#666" />
           </TouchableOpacity>
           <TouchableOpacity style={styles.settingItem} onPress={() => router.push(settingsPaths.notifications)}>
-            <Ionicons name="notifications" size={24} color="#6a0dad" />
+            <Ionicons name="notifications" size={24} color="#4C4EC7" />
             <View style={styles.settingInfo}>
               <Text style={styles.settingLabel}>Notifications</Text>
               <Text style={styles.settingDescription}>{settings.notificationsEnabled ? 'Notifications are enabled' : 'Notifications are disabled'}</Text>
@@ -994,7 +908,7 @@ const ArtistMobileApp = () => {
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>Account Settings</Text>
           <TouchableOpacity style={styles.settingItem} onPress={() => router.push(settingsPaths.payment)}>
-            <Ionicons name="card" size={24} color="#6a0dad" />
+            <Ionicons name="card" size={24} color="#4C4EC7" />
             <View style={styles.settingInfo}>
               <Text style={styles.settingLabel}>Payment Methods</Text>
               <Text style={styles.settingDescription}>{settings.paymentMethods.length} payment methods added</Text>
@@ -1006,7 +920,7 @@ const ArtistMobileApp = () => {
         <View style={styles.sectionCard}>
           <Text style={styles.sectionTitle}>App Settings</Text>
           <TouchableOpacity style={styles.settingItem} onPress={showComingSoonPrompt}>
-            <Ionicons name="language" size={24} color="#6a0dad" />
+            <Ionicons name="language" size={24} color="#4C4EC7" />
             <View style={styles.settingInfo}>
               <Text style={styles.settingLabel}>Language</Text>
               <Text style={styles.settingDescription}>Coming Soon</Text>
@@ -1052,7 +966,7 @@ const ArtistMobileApp = () => {
               },
             ]}
           >
-            <LinearGradient colors={['#667eea', '#764ba2']} style={styles.modalHeader}>
+            <LinearGradient colors={['#4C4EC7', '#4C4EC7']} style={styles.modalHeader}>
               <Ionicons name="language" size={48} color="#ffffff" />
               <Text style={styles.modalTitle}>Language Settings</Text>
               <Text style={styles.modalSubtitle}>Coming Soon</Text>
@@ -1064,15 +978,15 @@ const ArtistMobileApp = () => {
               </Text>
               <View style={styles.featureGrid}>
                 <View style={styles.featureCard}>
-                  <Ionicons name="globe" size={24} color="#667eea" />
+                  <Ionicons name="globe" size={24} color="#4C4EC7" />
                   <Text style={styles.featureTitle}>Multi-Language</Text>
                 </View>
                 <View style={styles.featureCard}>
-                  <Ionicons name="flash" size={24} color="#f093fb" />
+                  <Ionicons name="flash" size={24} color="#4C4EC7" />
                   <Text style={styles.featureTitle}>Real-Time Switch</Text>
                 </View>
                 <View style={styles.featureCard}>
-                  <Ionicons name="location" size={24} color="#4facfe" />
+                  <Ionicons name="location" size={24} color="#4C4EC7" />
                   <Text style={styles.featureTitle}>Auto Detection</Text>
                 </View>
                 <View style={styles.featureCard}>
@@ -1083,7 +997,7 @@ const ArtistMobileApp = () => {
             </View>
 
             <TouchableOpacity style={styles.modalCloseButton} onPress={hideComingSoonModal}>
-              <LinearGradient colors={['#667eea', '#764ba2']} style={styles.modalCloseGradient}>
+              <LinearGradient colors={['#4C4EC7', '#4C4EC7']} style={styles.modalCloseGradient}>
                 <Text style={styles.modalCloseText}>Got it!</Text>
               </LinearGradient>
             </TouchableOpacity>
@@ -1129,50 +1043,50 @@ const ArtistMobileApp = () => {
   };
 
   return (
-    <View style={[styles.mainContainer, { backgroundColor: '#f5f5f5' }]}>
-      <StatusBar barStyle="dark-content" backgroundColor="#f5f5f5" />
+    <View style={[styles.mainContainer, { backgroundColor: '#FFFFF0' }]}>
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
       {renderContent()}
       <View style={[styles.tabBar, { paddingBottom: insets.bottom }]}> 
         <TouchableOpacity 
           style={[styles.tabItem, activeTab === 'home' && styles.activeTab]} 
           onPress={() => setActiveTab('home')}
         >
-          <Ionicons name="home" size={24} color={activeTab === 'home' ? '#6a0dad' : '#666'} />
+          <Ionicons name="home" size={24} color={activeTab === 'home' ? '#4C4EC7' : '#666'} />
           <Text style={[styles.tabText, activeTab === 'home' && styles.activeTabText]}>Home</Text>
         </TouchableOpacity>
         <TouchableOpacity 
           style={[styles.tabItem, activeTab === 'calendar' && styles.activeTab]} 
           onPress={() => setActiveTab('calendar')}
         >
-          <Ionicons name="mail-unread" size={24} color={activeTab === 'calendar' ? '#6a0dad' : '#666'} />
+          <Ionicons name="mail-unread" size={24} color={activeTab === 'calendar' ? '#4C4EC7' : '#666'} />
           <Text style={[styles.tabText, activeTab === 'calendar' && styles.activeTabText]}>Orders</Text>
         </TouchableOpacity>
         <TouchableOpacity 
           style={[styles.tabItem, activeTab === 'ticket' && styles.activeTab]} 
           onPress={() => setActiveTab('ticket')}
         >
-          <Ionicons name="add-circle" size={28} color={activeTab === 'ticket' ? '#6a0dad' : '#666'} />
+          <Ionicons name="add-circle" size={28} color={activeTab === 'ticket' ? '#4C4EC7' : '#666'} />
           <Text style={[styles.tabText, activeTab === 'ticket' && styles.activeTabText]}>Add</Text>
         </TouchableOpacity>
         <TouchableOpacity 
           style={[styles.tabItem, activeTab === 'analytics' && styles.activeTab]} 
           onPress={() => setActiveTab('analytics')}
         >
-          <Ionicons name="stats-chart" size={24} color={activeTab === 'analytics' ? '#6a0dad' : '#666'} />
+          <Ionicons name="stats-chart" size={24} color={activeTab === 'analytics' ? '#4C4EC7' : '#666'} />
           <Text style={[styles.tabText, activeTab === 'analytics' && styles.activeTabText]}>Analytics</Text>
         </TouchableOpacity>
         <TouchableOpacity 
           style={[styles.tabItem, activeTab === 'promo' && styles.activeTab]} 
           onPress={() => setActiveTab('promo')}
         >
-          <Ionicons name="pricetag" size={24} color={activeTab === 'promo' ? '#6a0dad' : '#666'} />
+          <Ionicons name="pricetag" size={24} color={activeTab === 'promo' ? '#4C4EC7' : '#666'} />
           <Text style={[styles.tabText, activeTab === 'promo' && styles.activeTabText]}>Promo</Text>
         </TouchableOpacity>
         <TouchableOpacity 
           style={[styles.tabItem, activeTab === 'settings' && styles.activeTab]} 
           onPress={() => setActiveTab('settings')}
         >
-          <Ionicons name="settings" size={24} color={activeTab === 'settings' ? '#6a0dad' : '#666'} />
+          <Ionicons name="settings" size={24} color={activeTab === 'settings' ? '#4C4EC7' : '#666'} />
           <Text style={[styles.tabText, activeTab === 'settings' && styles.activeTabText]}>Settings</Text>
         </TouchableOpacity>
       </View>
@@ -1183,11 +1097,11 @@ const ArtistMobileApp = () => {
 const styles = StyleSheet.create({
   mainContainer: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
   },
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
   },
   profileCard: {
     margin: 16,
@@ -1249,6 +1163,20 @@ const styles = StyleSheet.create({
     borderRadius: 25,
     alignItems: 'center',
   },
+  manageServicesButton: {
+    backgroundColor: '#FFFFF0',
+    padding: 12,
+    marginTop: 8,
+    borderRadius: 25,
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  manageServicesText: {
+    color: '#4C4EC7',
+    fontWeight: 'bold',
+  },
   viewProfileText: {
     color: '#fff',
     fontWeight: 'bold',
@@ -1256,7 +1184,7 @@ const styles = StyleSheet.create({
   accountCard: {
     margin: 16,
     padding: 20,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     elevation: 2,
     shadowColor: '#000',
@@ -1267,7 +1195,7 @@ const styles = StyleSheet.create({
   cardTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 16,
   },
   balanceContainer: {
@@ -1292,10 +1220,10 @@ const styles = StyleSheet.create({
   balanceValue: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
   },
   addFundsButton: {
-    backgroundColor: '#4CAF50',
+    backgroundColor: '#16A34A',
     padding: 12,
     borderRadius: 25,
     alignItems: 'center',
@@ -1307,7 +1235,7 @@ const styles = StyleSheet.create({
   serviceCard: {
     margin: 16,
     padding: 20,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     elevation: 2,
     shadowColor: '#000',
@@ -1316,7 +1244,7 @@ const styles = StyleSheet.create({
     shadowRadius: 2,
   },
   input: {
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
     padding: 12,
     borderRadius: 8,
     marginBottom: 12,
@@ -1328,13 +1256,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   categoryText: {
-    color: '#333',
+    color: '#042C57',
   },
   placeholderText: {
     color: '#666',
   },
   dropdown: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
     marginTop: -8,
     marginBottom: 12,
@@ -1351,28 +1279,47 @@ const styles = StyleSheet.create({
   },
   dropdownItemText: {
     fontSize: 16,
-    color: '#333',
+    color: '#042C57',
+  },
+  inputLabel: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#042C57',
+    marginBottom: 8,
+  },
+  textInput: {
+    flex: 1,
+    fontSize: 16,
+    color: '#042C57',
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    minHeight: 44,
+  },
+  submitButton: {
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  submitButtonGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+    paddingHorizontal: 24,
+  },
+  submitButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#fff',
+    marginLeft: 8,
   },
   textArea: {
     height: 100,
     textAlignVertical: 'top',
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalContent: {
-    width: '92%',
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 16,
-  },
   modalContentList: {
     width: '80%',
     maxHeight: 400,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     paddingVertical: 8,
   },
@@ -1384,10 +1331,10 @@ const styles = StyleSheet.create({
   },
   modalOptionText: {
     fontSize: 16,
-    color: '#111827',
+    color: '#042C57',
   },
   dropdownButtonCompact: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
     borderWidth: 1,
     borderColor: '#e2e8f0',
@@ -1395,7 +1342,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   addServiceButton: {
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     padding: 12,
     borderRadius: 25,
     alignItems: 'center',
@@ -1407,7 +1354,7 @@ const styles = StyleSheet.create({
   servicesCard: {
     margin: 16,
     padding: 20,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     elevation: 2,
     shadowColor: '#000',
@@ -1423,7 +1370,7 @@ const styles = StyleSheet.create({
   serviceTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 4,
   },
   serviceDescription: {
@@ -1441,7 +1388,7 @@ const styles = StyleSheet.create({
   },
   tabBar: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderTopWidth: 1,
     borderTopColor: '#f0f0f0',
     paddingTop: 8,
@@ -1453,7 +1400,7 @@ const styles = StyleSheet.create({
   },
   activeTab: {
     borderTopWidth: 2,
-    borderTopColor: '#6a0dad',
+    borderTopColor: '#4C4EC7',
   },
   tabText: {
     fontSize: 12,
@@ -1461,13 +1408,13 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   activeTabText: {
-    color: '#6a0dad',
+    color: '#4C4EC7',
     fontWeight: 'bold',
   },
   sectionCard: {
     margin: 16,
     padding: 20,
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     elevation: 2,
     shadowColor: '#000',
@@ -1478,11 +1425,11 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 16,
   },
   eventCard: {
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     padding: 16,
   },
@@ -1491,7 +1438,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   eventDate: {
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     padding: 12,
     borderRadius: 8,
     alignItems: 'center',
@@ -1512,7 +1459,7 @@ const styles = StyleSheet.create({
   eventTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 4,
   },
   eventLocation: {
@@ -1537,7 +1484,7 @@ const styles = StyleSheet.create({
   statValue: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
   },
   statLabel: {
     fontSize: 12,
@@ -1548,7 +1495,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#eee',
   },
   ticketTypeCard: {
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     padding: 16,
     marginBottom: 16,
@@ -1562,12 +1509,12 @@ const styles = StyleSheet.create({
   ticketTypeTitle: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
   },
   ticketTypePrice: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#6a0dad',
+    color: '#4C4EC7',
   },
   ticketTypeStats: {
     flexDirection: 'row',
@@ -1579,7 +1526,7 @@ const styles = StyleSheet.create({
   ticketStatValue: {
     fontSize: 14,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
   },
   ticketStatLabel: {
     fontSize: 12,
@@ -1591,16 +1538,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 8,
     borderWidth: 1,
-    borderColor: '#6a0dad',
+    borderColor: '#4C4EC7',
     borderRadius: 8,
   },
   editTicketText: {
-    color: '#6a0dad',
+    color: '#4C4EC7',
     marginLeft: 8,
     fontWeight: '500',
   },
   createEventButton: {
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
@@ -1632,7 +1579,7 @@ const styles = StyleSheet.create({
   statNumber: {
     fontSize: 24,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 4,
   },
   chartContainer: {
@@ -1647,7 +1594,7 @@ const styles = StyleSheet.create({
   },
   chartFill: {
     width: 20,
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     borderRadius: 10,
   },
   chartLabel: {
@@ -1655,7 +1602,7 @@ const styles = StyleSheet.create({
     color: '#666',
   },
   popularEventCard: {
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
     borderRadius: 12,
     overflow: 'hidden',
   },
@@ -1669,7 +1616,7 @@ const styles = StyleSheet.create({
   popularEventTitle: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 4,
   },
   popularEventStats: {
@@ -1689,7 +1636,7 @@ const styles = StyleSheet.create({
   },
   settingLabel: {
     fontSize: 16,
-    color: '#333',
+    color: '#042C57',
     marginBottom: 4,
   },
   settingDescription: {
@@ -1730,7 +1677,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   activeFilterTab: {
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
   },
   filterText: {
     color: '#666',
@@ -1765,7 +1712,7 @@ const styles = StyleSheet.create({
   clientName: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#333',
+    color: '#042C57',
   },
   orderTime: {
     fontSize: 12,
@@ -1796,7 +1743,7 @@ const styles = StyleSheet.create({
   orderTypeText: {
     fontSize: 16,
     fontWeight: '500',
-    color: '#333',
+    color: '#042C57',
     marginLeft: 8,
   },
   orderDate: {
@@ -1809,7 +1756,7 @@ const styles = StyleSheet.create({
     color: '#666',
   },
   priceContainer: {
-    backgroundColor: '#f8f9fa',
+    backgroundColor: '#FFFFF0',
     borderRadius: 8,
     padding: 12,
     marginBottom: 12,
@@ -1827,7 +1774,7 @@ const styles = StyleSheet.create({
   yourPrice: {
     fontSize: 16,
     fontWeight: 'bold',
-    color: '#34c759',
+    color: '#04F188',
   },
   clientPrice: {
     fontSize: 16,
@@ -1847,7 +1794,7 @@ const styles = StyleSheet.create({
   },
   messageText: {
     fontSize: 14,
-    color: '#333',
+    color: '#042C57',
     fontStyle: 'italic',
   },
   actionContainer: {
@@ -1856,7 +1803,7 @@ const styles = StyleSheet.create({
   },
   acceptButton: {
     flex: 1,
-    backgroundColor: '#34c759',
+    backgroundColor: '#04F188',
     flexDirection: 'row',
        alignItems: 'center',
     justifyContent: 'center',
@@ -1888,7 +1835,7 @@ const styles = StyleSheet.create({
   counterOfferLabel: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#333',
+    color: '#042C57',
     marginBottom: 8,
   },
   counterOfferRow: {
@@ -1905,7 +1852,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
   },
   counterOfferButton: {
-    backgroundColor: '#007aff',
+    backgroundColor: '#4C4EC7',
     paddingHorizontal: 20,
     paddingVertical: 12,
     borderRadius: 8,
@@ -1941,7 +1888,7 @@ const styles = StyleSheet.create({
   },
   quickActionText: {
     fontSize: 16,
-    color: '#333',
+    color: '#042C57',
     marginLeft: 12,
     fontWeight: '500',
   },
@@ -1950,12 +1897,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 40,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: '#FFFFF0',
   },
   errorText: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#333',
+    color: '#042C57',
     textAlign: 'center',
     marginBottom: 8,
   },
@@ -1973,7 +1920,7 @@ const styles = StyleSheet.create({
     padding: 20,
   },
   modalContainer: {
-    backgroundColor: '#fff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 20,
     overflow: 'hidden',
     width: '100%',
@@ -2023,7 +1970,7 @@ const styles = StyleSheet.create({
   },
   modalMessage: {
     fontSize: 16,
-    color: '#333',
+    color: '#042C57',
     textAlign: 'center',
     lineHeight: 24,
     marginBottom: 24,
@@ -2043,13 +1990,13 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   modalButton: {
-    backgroundColor: '#6a0dad',
+    backgroundColor: '#4C4EC7',
     paddingVertical: 16,
     paddingHorizontal: 32,
     borderRadius: 12,
     alignItems: 'center',
     elevation: 2,
-    shadowColor: '#6a0dad',
+    shadowColor: '#4C4EC7',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 4,
@@ -2060,7 +2007,7 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
   },
   comingSoonBadge: {
-    backgroundColor: '#667eea',
+    backgroundColor: '#4C4EC7',
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 12,
@@ -2071,7 +2018,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   modalContent: {
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 24,
     width: '100%',
     maxWidth: 400,
@@ -2102,7 +2049,7 @@ const styles = StyleSheet.create({
   },
   featureCard: {
     width: '47%',
-    backgroundColor: '#f7fafc',
+    backgroundColor: '#FFFFF0',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
@@ -2111,7 +2058,7 @@ const styles = StyleSheet.create({
   featureTitle: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#2d3748',
+    color: '#042C57',
     textAlign: 'center',
   },
   modalCloseGradient: {
@@ -2123,36 +2070,6 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: 'bold',
   },
-  notifBell: {
-    position: 'absolute',
-    top: 2,
-    right: 8,
-    zIndex: 10,
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.2)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  notifBadge: {
-    position: 'absolute',
-    top: -4,
-    right: -4,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    backgroundColor: '#ef4444',
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 4,
-  },
-  notifBadgeText: {
-    color: '#fff',
-    fontSize: 10,
-    fontWeight: 'bold',
-  },
-
 });
 
 export default ArtistMobileApp;

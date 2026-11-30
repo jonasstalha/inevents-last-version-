@@ -1,25 +1,6 @@
 const { algoliasearch } = require('algoliasearch');
-
-const REGION_CITIES = {
-  'Tanger-Tétouan-Al Hoceïma': ['Tanger', 'Tétouan', 'Al Hoceïma', 'Fnideq', 'Martil', 'Mdiq', 'Ksar El Kébir', 'Larache'],
-  "L'Oriental": ['Oujda', 'Nador', 'Berkane', 'Al Hoceima', 'Taourirt', 'Jerada', 'Farkhana'],
-  'Fès-Meknès': ['Fès', 'Meknès', 'Taza', 'Ifrane', 'Sefrou', 'Moulay Yaacoub', 'El Hajeb'],
-  'Rabat-Salé-Kénitra': ['Rabat', 'Salé', 'Kénitra', 'Skhirate', 'Témara', 'Khémisset', 'Sidi Slimane', 'Sidi Kacem'],
-  'Béni Mellal-Khénifra': ['Béni Mellal', 'Khénifra', 'Khouribga', 'Fquih Ben Salah', 'Azilal', 'Demnate'],
-  'Casablanca-Settat': ['Casablanca', 'Mohammedia', 'El Jadida', 'Settat', 'Berrechid', 'Beni Mellal'],
-  'Marrakech-Safi': ['Marrakech', 'Safi', 'Essaouira', 'El Jadida', 'Chichaoua'],
-  'Drâa-Tafilalet': ['Ouarzazate', 'Errachidia', 'Zagora', 'Tinghir', 'Boumalne Dadès'],
-  'Souss-Massa': ['Agadir', 'Inezgane', 'Tiznit', 'Guelmim', 'Taroudant', 'Chtouka Aït Baha', 'Tata'],
-  'Guelmim-Oued Noun': ['Guelmim', 'Tan-Tan'],
-  'Laâyoune-Sakia El Hamra': ['Laâyoune', 'Dakhla', 'Boujdour', 'Smara'],
-  'Dakhla-Oued Ed-Dahab': ['Dakhla', 'Oued Ed-Dahab', 'Aousserd'],
-};
-
-const normalizeText = (value) => String(value || '')
-  .normalize('NFD')
-  .replace(/[\u0300-\u036f]/g, '')
-  .trim()
-  .toLowerCase();
+const { getArtistRating, getServiceRating, getStoredRating } = require('./marketplaceRatings');
+const { getLocationFields, normalizeText } = require('./marketplaceAddress');
 
 const timestampToMillis = (value) => {
   if (typeof value?.toMillis === 'function') return value.toMillis();
@@ -54,21 +35,6 @@ const getServicePrice = (service) => {
   return Number.isFinite(basePrice) ? basePrice : 500;
 };
 
-const getLocationFields = (service) => {
-  const rawLocation = String(
-    service.city || service.locationName || service.location || '',
-  ).trim();
-  const city = String(service.city || rawLocation.split(',')[0] || '').trim();
-  const normalizedLocation = normalizeText(rawLocation);
-  const normalizedCity = normalizeText(city);
-  const region = service.region || Object.entries(REGION_CITIES).find(([name, cities]) =>
-    normalizeText(name) === normalizedLocation ||
-    cities.some((candidate) => normalizeText(candidate) === normalizedCity),
-  )?.[0] || '';
-
-  return { city, region, location: rawLocation };
-};
-
 const normalizeCategories = (value) => {
   const values = Array.isArray(value)
     ? value
@@ -76,25 +42,6 @@ const normalizeCategories = (value) => {
       ? value.split(',')
       : [];
   return [...new Set(values.map((item) => String(item).trim()).filter(Boolean))];
-};
-
-const getServiceRating = async (serviceRef, serviceData) => {
-  const comments = await serviceRef.collection('comments').get();
-  let totalRating = 0;
-  let totalRaters = 0;
-  comments.forEach((comment) => {
-    const rating = Number(comment.data().rating);
-    if (Number.isFinite(rating) && rating >= 1 && rating <= 5) {
-      totalRating += rating;
-      totalRaters += 1;
-    }
-  });
-
-  const fallbackRating = Number(serviceData.rating) || 0;
-  const fallbackRaters = Number(serviceData.reviewCount) || 0;
-  const rating = totalRaters > 0 ? totalRating / totalRaters : fallbackRating;
-  const ratingCount = totalRaters > 0 ? totalRaters : fallbackRaters;
-  return { rating, ratingCount, totalRating: rating * ratingCount };
 };
 
 const buildServiceRecord = async (serviceDoc, artistData) => {
@@ -130,15 +77,17 @@ const buildServiceRecord = async (serviceDoc, artistData) => {
     providerName: String(artistName),
     providerImage: String(providerImage),
     image: String(service.cover || service.image || images[0] || ''),
+    thumbnail: String((Array.isArray(service.thumbnails) ? service.thumbnails[0] : null) || service.thumbnail || ''),
     createdAtTimestamp: timestampToMillis(service.createdAt),
   };
 };
 
-const buildArtistRecord = (userId, data) => {
+const buildArtistRecord = async (firestore, userId, data, ratingSummary) => {
   const categories = normalizeCategories(data.categories || data.specialization);
   const categoryKeys = categories.map(normalizeText);
   const city = String(data.city || data.location || '').split(',')[0].trim();
   const region = String(data.region || '');
+  const { rating, ratingCount } = ratingSummary || await getArtistRating(firestore, userId, data);
   return {
     objectID: `artist:${userId}`,
     type: 'artist',
@@ -153,7 +102,9 @@ const buildArtistRecord = (userId, data) => {
     city,
     region,
     profileImage: String(data.profileImage || data.image || data.avatar || ''),
-    rating: Number(data.rating) || 0,
+    rating,
+    ratingCount,
+    reviewCount: ratingCount,
     featured: Boolean(data.featured || data.isVerified),
     storeId: String(data.storeId || `store-${userId}`),
     createdAtTimestamp: timestampToMillis(data.createdAt || data.signupDate),
@@ -235,18 +186,45 @@ const deleteRecord = (config, indexName, objectID) => config.client.deleteObject
 });
 
 const makeMarketplaceSearch = (functions, admin) => {
+  const instanceInitializedAt = Date.now();
+  let invocationCount = 0;
   const withAlgoliaSecret = functions.runWith({ secrets: ['ALGOLIA_ADMIN_API_KEY'] });
+  const syncArtistRecord = async (config, userId) => {
+    const firestore = admin.firestore();
+    const artistRef = firestore.doc(`users/${userId}`);
+    const artistSnap = await artistRef.get();
+    if (!artistSnap.exists || artistSnap.data().role !== 'artist') return;
+    const artistData = artistSnap.data();
+    const rating = await getArtistRating(firestore, userId, artistData);
+    const currentRating = getStoredRating(artistData);
+    if (
+      Math.abs(currentRating.rating - rating.rating) > 0.000001
+      || currentRating.ratingCount !== rating.ratingCount
+    ) {
+      await artistRef.set({
+        rating: rating.rating,
+        ratingCount: rating.ratingCount,
+        reviewCount: rating.ratingCount,
+      }, { merge: true });
+    }
+    await upsertRecord(
+      config,
+      config.artistsIndex,
+      await buildArtistRecord(firestore, userId, { ...artistData, ...rating }, rating),
+    );
+  };
 
   const searchMarketplace = withAlgoliaSecret.https.onCall(async (data = {}) => {
+    const startedAt = Date.now();
+    const invocationNumber = ++invocationCount;
     const config = requireAlgoliaConfig();
     const kind = data.kind === 'artists' ? 'artists' : 'services';
     const indexName = kind === 'artists' ? config.artistsIndex : config.servicesIndex;
     const hitsPerPage = Math.max(1, Math.min(20, Math.floor(Number(data.pageSize) || 20)));
     const query = String(data.query || '').trim().slice(0, 120);
-    const startedAt = Date.now();
     const attributesToRetrieve = kind === 'services'
-      ? ['objectID', 'id', 'userId', 'title', 'description', 'category', 'city', 'region', 'location', 'basePrice', 'rating', 'ratingCount', 'totalRating', 'totalRaters', 'ordersCount', 'providerName', 'providerImage', 'image', 'createdAtTimestamp']
-      : ['objectID', 'id', 'userId', 'name', 'bio', 'categories', 'specialization', 'location', 'city', 'region', 'profileImage', 'rating', 'featured', 'storeId', 'createdAtTimestamp'];
+      ? ['objectID', 'id', 'userId', 'title', 'description', 'category', 'city', 'region', 'location', 'basePrice', 'rating', 'ratingCount', 'totalRating', 'totalRaters', 'ordersCount', 'providerName', 'providerImage', 'image', 'thumbnail', 'createdAtTimestamp']
+      : ['objectID', 'id', 'userId', 'name', 'bio', 'categories', 'specialization', 'location', 'city', 'region', 'profileImage', 'rating', 'averageRating', 'avgRating', 'ratingCount', 'reviewCount', 'reviewsCount', 'totalRatings', 'featured', 'storeId', 'createdAtTimestamp'];
     const filters = buildFilters(kind, data.filters, data.exclude);
     const isBrowseRequest = query.length === 0;
     const searchPage = data.cursor?.mode === 'search'
@@ -282,15 +260,23 @@ const makeMarketplaceSearch = (functions, admin) => {
         ? { mode: 'search', value: String(searchPage + 1) }
         : null);
 
-    if (process.env.FUNCTIONS_EMULATOR === 'true') {
-      console.info('Marketplace search', { kind, mode: isBrowseRequest ? 'browse' : 'search', hits: response.hits?.length || 0, durationMs: Date.now() - startedAt });
-    }
-    return {
+    const result = {
       results: response.hits || [],
       totalHits: response.nbHits || 0,
       nextCursor,
       hasMore: Boolean(nextCursor),
     };
+    console.info('Marketplace search completed', {
+      kind,
+      mode: isBrowseRequest ? 'browse' : 'search',
+      pageSize: hitsPerPage,
+      resultCount: result.results.length,
+      durationMs: Date.now() - startedAt,
+      serializedResponseBytes: Buffer.byteLength(JSON.stringify(result), 'utf8'),
+      firstInvocationOnInstance: invocationNumber === 1,
+      instanceAgeMs: startedAt - instanceInitializedAt,
+    });
+    return result;
   });
 
   const syncService = withAlgoliaSecret.firestore
@@ -302,11 +288,13 @@ const makeMarketplaceSearch = (functions, admin) => {
       const latestService = await serviceRef.get();
       if (!latestService.exists) {
         await deleteRecord(config, config.servicesIndex, objectID);
+        await syncArtistRecord(config, context.params.userId);
         return;
       }
       const artistSnap = await admin.firestore().doc(`users/${context.params.userId}`).get();
       const record = await buildServiceRecord(latestService, artistSnap.exists ? artistSnap.data() : {});
       await upsertRecord(config, config.servicesIndex, record);
+      await syncArtistRecord(config, context.params.userId);
     });
 
   const syncServiceRating = withAlgoliaSecret.firestore
@@ -319,6 +307,7 @@ const makeMarketplaceSearch = (functions, admin) => {
       const artistSnap = await admin.firestore().doc(`users/${context.params.userId}`).get();
       const record = await buildServiceRecord(serviceSnap, artistSnap.exists ? artistSnap.data() : {});
       await upsertRecord(config, config.servicesIndex, record);
+      await syncArtistRecord(config, context.params.userId);
     });
 
   const syncArtist = withAlgoliaSecret.firestore
@@ -341,13 +330,18 @@ const makeMarketplaceSearch = (functions, admin) => {
       const indexedFields = [
         'storeName', 'name', 'displayName', 'bio', 'storeBio', 'categories',
         'specialization', 'region', 'city', 'location', 'profileImage',
-        'image', 'avatar', 'rating', 'featured', 'isVerified',
+        'image', 'avatar', 'rating', 'averageRating', 'avgRating', 'ratingCount',
+        'reviewCount', 'reviewsCount', 'totalRating', 'totalRaters', 'featured', 'isVerified',
       ];
       const changedFields = indexedFields.filter((field) =>
         JSON.stringify(before[field]) !== JSON.stringify(after[field]),
       );
       if (isArtist && (!wasArtist || changedFields.length > 0)) {
-        await upsertRecord(config, config.artistsIndex, buildArtistRecord(userId, after));
+        await upsertRecord(
+          config,
+          config.artistsIndex,
+          await buildArtistRecord(firestore, userId, after),
+        );
       }
       const providerChanged = changedFields.some((field) =>
         ['storeName', 'name', 'displayName', 'profileImage', 'image', 'avatar'].includes(field),
@@ -494,9 +488,24 @@ const makeMarketplaceSearch = (functions, admin) => {
       return { servicesIndexed: 0, artistsIndexed: 0, done: true, cursor: null };
     }
 
-    const artistRecords = userSnapshot.docs
+    const artistRecords = await Promise.all(userSnapshot.docs
       .filter((userDoc) => userDoc.data().role === 'artist')
-      .map((userDoc) => buildArtistRecord(userDoc.id, userDoc.data()));
+      .map(async (userDoc) => {
+        const profileData = userDoc.data();
+        const rating = await getArtistRating(firestore, userDoc.id, profileData);
+        const currentRating = getStoredRating(profileData);
+        if (
+          Math.abs(currentRating.rating - rating.rating) > 0.000001
+          || currentRating.ratingCount !== rating.ratingCount
+        ) {
+          await userDoc.ref.set({
+            rating: rating.rating,
+            ratingCount: rating.ratingCount,
+            reviewCount: rating.ratingCount,
+          }, { merge: true });
+        }
+        return buildArtistRecord(firestore, userDoc.id, profileData, rating);
+      }));
     if (artistRecords.length > 0) {
       await config.client.saveObjects({
         indexName: config.artistsIndex,

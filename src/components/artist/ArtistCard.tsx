@@ -93,6 +93,15 @@ export const ArtistCard: React.FC<ArtistCardProps> = ({
               {artist.location}
             </Text>
           </View>
+          <View style={styles.rating}>
+            <Text style={styles.ratingStar}>★</Text>
+            <Text style={styles.ratingText}>
+              {artist.rating > 0 ? artist.rating.toFixed(1) : "New"}
+            </Text>
+            {artist.ratingCount ? (
+              <Text style={styles.ratingCount}> · {artist.ratingCount}</Text>
+            ) : null}
+          </View>
           {typeof artist.activeCustomers === 'number' && (
             <View style={styles.stats}>
               <Text style={styles.statsText}>{artist.activeCustomers} clients</Text>
@@ -138,7 +147,7 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   avatarInitial: {
-    color: "#5B5BD6",
+    color: "#4C4EC7",
     fontSize: 24,
     fontWeight: "700",
   },
@@ -146,7 +155,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     bottom: 0,
     right: 0,
-    backgroundColor: "#10b981",
+    backgroundColor: "#04F188",
     borderRadius: 10,
     width: 20,
     height: 20,
@@ -163,7 +172,7 @@ const styles = StyleSheet.create({
     fontFamily: "System",
     fontSize: 16,
     fontWeight: "600",
-    color: "#1f2937",
+    color: "#042C57",
     marginBottom: 4,
   },
   saveButton: {
@@ -189,7 +198,7 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   category: {
-    backgroundColor: "#f3f4f6",
+    backgroundColor: "#FFFFF0",
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 12,
@@ -226,8 +235,29 @@ const styles = StyleSheet.create({
     marginLeft: 4,
     flex: 1,
   },
+  rating: {
+    flexDirection: "row",
+    alignItems: "center",
+    marginLeft: 8,
+  },
+  ratingStar: {
+    color: "#f59e0b",
+    fontSize: 14,
+    marginRight: 3,
+  },
+  ratingText: {
+    fontFamily: "System",
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#374151",
+  },
+  ratingCount: {
+    fontFamily: "System",
+    fontSize: 11,
+    color: "#6b7280",
+  },
   stats: {
-    backgroundColor: "#f9fafb",
+    backgroundColor: "#FFFFF0",
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,

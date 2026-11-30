@@ -8,18 +8,16 @@
     },
     "orientation": "portrait",
     "icon": "./assets/indexpage/icon.png",
-    "splash": {
-      "image": "./assets/indexpage/icon.png",
-      "backgroundColor": "#5B5BD6",
-      "resizeMode": "contain"
-    },
     "scheme": "inevent",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.ios.inevent",
+      "associatedDomains": [
+        "applinks:inevents-2fe56.web.app"
+      ],
       "icon": "./assets/indexpage/icon.png",
+      "googleServicesFile": "./rules/GoogleService-Info.plist",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "This app requires location access to pick your event venue and service location.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "Location access is used to select delivery and service locations for your order.",
@@ -43,11 +41,27 @@
     },
     "android": {
       "package": "com.jonass7896.InEvent",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "inevents-2fe56.web.app",
+              "pathPrefix": "/gig"
+            }
+          ],
+          "category": [
+            "BROWSABLE",
+            "DEFAULT"
+          ]
+        }
+      ],
       "icon": "./assets/indexpage/icon.png",
       "googleServicesFile": "./google-services.json",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/indexpage/icon.png",
-        "backgroundColor": "#5B5BD6"
+        "backgroundImage": "./assets/indexpage/icon.png"
       },
       "softwareKeyboardLayoutMode": "resize"
     },
@@ -59,6 +73,7 @@
       "expo-web-browser",
       "@react-native-community/datetimepicker",
       "@react-native-firebase/app",
+      "@react-native-firebase/crashlytics",
       [
         "expo-build-properties",
         {
@@ -71,9 +86,17 @@
       "./plugins/withFirebaseModularHeaders",
       "expo-image",
       "expo-sharing",
-      "expo-splash-screen",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/indexpage/icon.png",
+          "backgroundColor": "#4C4EC7",
+          "resizeMode": "contain"
+        }
+      ],
       "expo-status-bar",
-      "expo-video"
+      "expo-video",
+      "expo-asset"
     ],
     "owner": "youness999"
   }

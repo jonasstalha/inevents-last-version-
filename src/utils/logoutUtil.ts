@@ -5,6 +5,7 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { getAuth, signOut } from "firebase/auth";
+import { unregisterPushTokenForUser } from "../services/pushNotifications";
 
 export interface LogoutOptions {
   clearAllStorage?: boolean;
@@ -22,6 +23,12 @@ export const performCompleteLogout = async (options: LogoutOptions = {}) => {
     console.log("🔐 Signing out from Firebase...");
     const auth = getAuth();
     if (auth.currentUser) {
+      try {
+        await unregisterPushTokenForUser(auth.currentUser.uid);
+      } catch (error) {
+        console.error("Push token cleanup failed during logout:", error);
+        authError = error;
+      }
       await signOut(auth);
       console.log("✅ Firebase authentication logout completed");
     } else {
@@ -166,7 +173,12 @@ export const emergencyLogout = async () => {
 
     // Try Firebase logout but don't wait for it
     const auth = getAuth();
-    signOut(auth).catch((error) => {
+    const cleanup = auth.currentUser
+      ? unregisterPushTokenForUser(auth.currentUser.uid).catch((error) => {
+          console.warn("Push token cleanup failed during emergency logout:", error);
+        })
+      : Promise.resolve();
+    cleanup.then(() => signOut(auth)).catch((error) => {
       console.warn("Firebase logout failed during emergency logout:", error);
     });
 

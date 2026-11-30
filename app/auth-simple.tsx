@@ -1,4 +1,5 @@
 import { useAuth } from '@/src/context/AuthContext';
+import { privacyPolicySections, termsOfServiceSections } from '@/src/constants/legal';
 import { getAuthErrorMessage } from '@/src/utils/authErrors';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -126,6 +127,9 @@ export default function AuthScreen() {
   const [city, setCity] = useState('');
   const [userRole, setUserRole] = useState<'client' | 'artist' | 'admin'>('client');
   const [loading, setLoading] = useState(false);
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [privacyPolicyAccepted, setPrivacyPolicyAccepted] = useState(false);
+  const [legalModalType, setLegalModalType] = useState<'terms' | 'privacy' | null>(null);
 
   // Error states
   const [emailError, setEmailError] = useState('');
@@ -279,7 +283,7 @@ export default function AuthScreen() {
            } else if (userRole.role === 'artist') {
              router.replace('/(artist)');
            } else {
-             router.replace('/(client)');
+             router.replace('/(client)/(tabs)/home');
            }
          }
       } else {
@@ -289,16 +293,27 @@ export default function AuthScreen() {
           return;
         }
 
+        if (!termsAccepted || !privacyPolicyAccepted) {
+          Alert.alert(
+            'Terms & Privacy Policy required',
+            'You must accept both the Terms of Service and Privacy Policy to create an account.',
+          );
+          return;
+        }
+
         if (userRole === 'artist' && !isArtistFormValid()) {
           Alert.alert('Validation Error', 'Please fill in all artist information including store name, city, and at least one category');
           return;
         }
 
         setLoading(true);
-        await register(email, password, name, phone, false, userRole);
+        await register(email, password, name, phone, false, userRole, {
+          termsOfServiceAccepted: termsAccepted,
+          privacyPolicyAccepted,
+        });
         setLoading(false);
         
-        router.replace('/email-verification');
+        router.replace(userRole === 'admin' ? '/(admin)' : '/email-verification');
       }
     } catch (error: any) {
       setLoading(false);
@@ -311,6 +326,8 @@ export default function AuthScreen() {
   // Toggle Auth Mode
   const toggleAuthMode = () => {
     setIsLogin(!isLogin);
+    setTermsAccepted(false);
+    setPrivacyPolicyAccepted(false);
     // Clear form errors when switching modes
     setEmailError('');
     setPasswordError('');
@@ -501,6 +518,47 @@ export default function AuthScreen() {
                  </>
                )}
 
+          {!isLogin && (
+            <View style={styles.legalConsentContainer}>
+              <View style={styles.legalConsentRow}>
+                <TouchableOpacity
+                  onPress={() => setTermsAccepted((accepted) => !accepted)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: termsAccepted }}
+                  accessibilityLabel="Accept Terms of Service"
+                >
+                  <FontAwesome5
+                    name={termsAccepted ? 'check-square' : 'square'}
+                    size={20}
+                    color={termsAccepted ? '#fff' : 'rgba(255,255,255,0.7)'}
+                  />
+                </TouchableOpacity>
+                <Text style={styles.legalConsentText}>I have read and agree to the </Text>
+                <TouchableOpacity onPress={() => setLegalModalType('terms')}>
+                  <Text style={styles.legalLink}>Terms of Service</Text>
+                </TouchableOpacity>
+              </View>
+              <View style={styles.legalConsentRow}>
+                <TouchableOpacity
+                  onPress={() => setPrivacyPolicyAccepted((accepted) => !accepted)}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: privacyPolicyAccepted }}
+                  accessibilityLabel="Accept Privacy Policy"
+                >
+                  <FontAwesome5
+                    name={privacyPolicyAccepted ? 'check-square' : 'square'}
+                    size={20}
+                    color={privacyPolicyAccepted ? '#fff' : 'rgba(255,255,255,0.7)'}
+                  />
+                </TouchableOpacity>
+                <Text style={styles.legalConsentText}>I have read and agree to the </Text>
+                <TouchableOpacity onPress={() => setLegalModalType('privacy')}>
+                  <Text style={styles.legalLink}>Privacy Policy</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
           {/* Padding spacer before submit button */}
           <View style={styles.submitButtonSpacer} />
 
@@ -568,11 +626,55 @@ export default function AuthScreen() {
                     {cityName}
                   </Text>
                   {city === cityName && (
-                    <FontAwesome5 name="check" size={16} color="#667eea" />
+                    <FontAwesome5 name="check" size={16} color="#4C4EC7" />
                   )}
                 </TouchableOpacity>
               ))}
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+      <Modal
+        visible={legalModalType !== null}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setLegalModalType(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>
+              {legalModalType === 'terms' ? 'Terms of Service' : 'Privacy Policy'}
+            </Text>
+            <ScrollView style={styles.legalDocumentBody}>
+              {(legalModalType === 'terms' ? termsOfServiceSections : privacyPolicySections).map((section) => (
+                <View key={section.title} style={styles.legalDocumentSection}>
+                  <Text style={styles.legalDocumentTitle}>{section.title}</Text>
+                  <Text style={styles.legalDocumentText}>{section.content}</Text>
+                </View>
+              ))}
+            </ScrollView>
+            <View style={styles.legalDocumentActions}>
+              <TouchableOpacity
+                style={styles.legalDocumentButton}
+                onPress={() => {
+                  if (legalModalType === 'terms') setTermsAccepted(false);
+                  if (legalModalType === 'privacy') setPrivacyPolicyAccepted(false);
+                  setLegalModalType(null);
+                }}
+              >
+                <Text style={styles.legalDocumentButtonText}>Decline</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.legalDocumentButton, styles.legalDocumentAcceptButton]}
+                onPress={() => {
+                  if (legalModalType === 'terms') setTermsAccepted(true);
+                  if (legalModalType === 'privacy') setPrivacyPolicyAccepted(true);
+                  setLegalModalType(null);
+                }}
+              >
+                <Text style={styles.legalDocumentButtonText}>Accept</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -587,7 +689,7 @@ const styles = StyleSheet.create({
   },
   
   backgroundContainer: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
 
   heroImage: {
@@ -596,7 +698,7 @@ const styles = StyleSheet.create({
   },
 
   gradientOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
 
   content: {
@@ -671,7 +773,7 @@ const styles = StyleSheet.create({
   },
 
   button: {
-    backgroundColor: '#667eea',
+    backgroundColor: '#4C4EC7',
     borderRadius: 12,
     padding: 15,
     alignItems: 'center',
@@ -705,8 +807,74 @@ const styles = StyleSheet.create({
   },
 
   switchLink: {
-    color: '#667eea',
+    color: '#4C4EC7',
     fontWeight: 'bold',
+  },
+
+  legalConsentContainer: {
+    marginTop: 16,
+    gap: 12,
+  },
+
+  legalConsentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+
+  legalConsentText: {
+    color: 'rgba(255, 255, 255, 0.9)',
+    fontSize: 13,
+  },
+
+  legalLink: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '700',
+    textDecorationLine: 'underline',
+  },
+
+  legalDocumentBody: {
+    maxHeight: height * 0.5,
+    marginVertical: 12,
+  },
+
+  legalDocumentSection: {
+    marginBottom: 14,
+  },
+
+  legalDocumentTitle: {
+    color: '#042C57',
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+
+  legalDocumentText: {
+    color: '#4B5563',
+    lineHeight: 20,
+  },
+
+  legalDocumentActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 12,
+  },
+
+  legalDocumentButton: {
+    backgroundColor: '#6B7280',
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+  },
+
+  legalDocumentAcceptButton: {
+    backgroundColor: '#4C4EC7',
+  },
+
+  legalDocumentButtonText: {
+    color: '#fff',
+    fontWeight: '700',
   },
 
   roleSection: {
@@ -737,7 +905,7 @@ const styles = StyleSheet.create({
   },
 
   activeRoleButton: {
-    borderColor: '#667eea',
+    borderColor: '#4C4EC7',
     backgroundColor: 'rgba(102, 126, 234, 0.2)',
   },
 
@@ -812,8 +980,8 @@ const styles = StyleSheet.create({
    },
 
    categoryChipActive: {
-     backgroundColor: '#667eea',
-     borderColor: '#667eea',
+     backgroundColor: '#4C4EC7',
+     borderColor: '#4C4EC7',
    },
 
    categoryChipIcon: {
@@ -840,7 +1008,7 @@ const styles = StyleSheet.create({
    selectedCategoryTag: {
      flexDirection: 'row',
      alignItems: 'center',
-     backgroundColor: '#667eea',
+     backgroundColor: '#4C4EC7',
      borderRadius: 16,
      paddingHorizontal: 12,
      paddingVertical: 6,
@@ -862,7 +1030,7 @@ const styles = StyleSheet.create({
     },
 
     modalContent: {
-      backgroundColor: '#fff',
+      backgroundColor: '#FFFFF0',
       borderRadius: 20,
       padding: 20,
       width: width * 0.9,
@@ -888,7 +1056,7 @@ const styles = StyleSheet.create({
       width: 32,
       height: 32,
       borderRadius: 16,
-      backgroundColor: '#F3F4F6',
+      backgroundColor: '#FFFFF0',
       justifyContent: 'center',
       alignItems: 'center',
     },
@@ -900,7 +1068,7 @@ const styles = StyleSheet.create({
     },
 
    cityModalContent: {
-     backgroundColor: '#fff',
+     backgroundColor: '#FFFFF0',
      borderTopLeftRadius: 24,
      borderTopRightRadius: 24,
      padding: 20,
@@ -918,21 +1086,21 @@ const styles = StyleSheet.create({
      padding: 14,
      borderRadius: 12,
      marginBottom: 6,
-     backgroundColor: '#F9FAFB',
+     backgroundColor: '#FFFFF0',
    },
 
    cityOptionSelected: {
-     backgroundColor: '#EEF2FF',
+     backgroundColor: '#FFFFF0',
    },
 
    cityOptionText: {
      fontSize: 16,
-     color: '#374151',
+     color: '#042C57',
      fontWeight: '500',
    },
 
    cityOptionTextSelected: {
-     color: '#667eea',
+     color: '#4C4EC7',
      fontWeight: '700',
    },
  });

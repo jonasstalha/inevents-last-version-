@@ -145,7 +145,7 @@ const iconMap: Record<IconName, React.ComponentType<LucideProps>> = {
   'thermometer': LucideThermometer,
 };
 
-export function LucideIcon({ name, size = 24, color = '#000', strokeWidth = 1.5 }: LucideIconProps) {
+export function LucideIcon({ name, size = 24, color = '#042C57', strokeWidth = 1.5 }: LucideIconProps) {
   const IconComponent = iconMap[name];
   
   if (!IconComponent) {

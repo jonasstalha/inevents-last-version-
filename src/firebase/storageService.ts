@@ -4,7 +4,7 @@ import { getAuth } from 'firebase/auth';
 import { deleteObject, getDownloadURL, getStorage, ref, uploadBytesResumable } from 'firebase/storage';
 import { Platform } from 'react-native';
 import app from './firebaseConfig';
-import { compressServiceImage } from './mediaCompression';
+import { compressServiceImage, createServiceImageThumbnail } from './mediaCompression';
 
 // Initialize Firebase Storage
 const storage = getStorage(app);
@@ -69,6 +69,20 @@ const uriToBlob = async (uri: string): Promise<Blob> => {
   }
 };
 
+const uploadImageVariant = async (uri: string, path: string): Promise<string> => {
+  const blob = Platform.OS === 'web'
+    ? await uriToBlob(uri)
+    : await (await fetch(uri)).blob();
+  try {
+    const snapshot = await uploadBytesResumable(ref(storage, path), blob);
+    return await getDownloadURL(snapshot.ref);
+  } finally {
+    if ('close' in blob && typeof blob.close === 'function') {
+      blob.close();
+    }
+  }
+};
+
 /**
  * Pick images from the device library
  * @param multiple Allow multiple image selection
@@ -126,14 +140,15 @@ export const pickVideo = async () => {
  * Upload an array of image assets to Firebase Storage
  * @param images Array of image assets selected with ImagePicker
  * @param path Storage path (e.g., 'users/userId/services/serviceId/images')
- * @returns Array of download URLs for the uploaded images
+ * @returns Download URLs for full images and aligned optional listing thumbnails
  */
 export const uploadServiceImages = async (
   images: ImagePicker.ImagePickerAsset[],
   artistId: string,
   serviceId: string
-): Promise<string[]> => {
+): Promise<{ images: string[]; thumbnails: Array<string | null> }> => {
   const uploadedUrls: string[] = [];
+  const uploadedThumbnails: Array<string | null> = Array(images.length).fill(null);
   
   // Check authentication state before upload
   const auth = getAuth(app);
@@ -172,6 +187,16 @@ export const uploadServiceImages = async (
         height: image.height
       });
       const uploadUri = await compressServiceImage(image.uri);
+      const thumbnailUriPromise = createServiceImageThumbnail(image.uri, {
+        width: image.width,
+        height: image.height,
+      }).catch((error) => {
+        console.warn('[StorageService] Listing thumbnail generation failed; the full image will be used.', {
+          imageIndex,
+          error,
+        });
+        return null;
+      });
       
       // Create a unique filename using timestamp and original name or a random ID
       const filename = `${Date.now()}-${image.fileName || Math.random().toString(36).substring(2)}`;
@@ -256,9 +281,8 @@ export const uploadServiceImages = async (
         uploadedUrls[imageIndex] = downloadURL;
         
         // Clean up the blob to avoid memory leaks
-        if (Platform.OS !== 'web') {
-          // @ts-ignore - Type definition might be missing but this is needed to prevent memory leaks
-          blob.close?.();
+        if ('close' in blob && typeof blob.close === 'function') {
+          blob.close();
         }
       } else {
         // For web, use the blob approach
@@ -331,9 +355,24 @@ export const uploadServiceImages = async (
           blob.close?.();
         }
       }
+
+      const thumbnailUri = await thumbnailUriPromise;
+      if (thumbnailUri) {
+        try {
+          uploadedThumbnails[imageIndex] = await uploadImageVariant(
+            thumbnailUri,
+            `${path}.thumb.jpg`,
+          );
+        } catch (error) {
+          console.warn('[StorageService] Listing thumbnail upload failed; the full image will be used.', {
+            imageIndex,
+            error,
+          });
+        }
+      }
     }));
     
-    return uploadedUrls;
+    return { images: uploadedUrls, thumbnails: uploadedThumbnails };
   } catch (error) {
     console.error('[StorageService] Error uploading images:', error);
     

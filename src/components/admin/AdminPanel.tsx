@@ -13,7 +13,6 @@ import {
     ChevronRight,
     ClipboardCheck,
     DollarSign,
-    Eye,
     Filter,
     Gift,
     Mail,
@@ -26,7 +25,7 @@ import {
     Users,
     X
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
     ActivityIndicator,
     Alert,
@@ -48,7 +47,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Theme } from '../../constants/theme';
 import { debugFirebaseConnection } from '../../firebase/debugFirebase';
 import { fetchAllServicesFromFirebase } from '../../firebase/fetchAllServices';
-import { db, firebaseConfigObject } from '../../firebase/firebaseConfig';
+import { auth, db, firebaseConfigObject } from '../../firebase/firebaseConfig';
+import { moderateMarketplaceListing } from '../../firebase/serviceModerationService';
 
 type User = {
   id: string;
@@ -62,6 +62,13 @@ type User = {
   [key: string]: any;
 };
 
+class MissingPushTokenError extends Error {
+  constructor(userName: string) {
+    super(`${userName} has no registered phone notification token.`);
+    this.name = 'MissingPushTokenError';
+  }
+}
+
 type Service = {
   id: string;
   name?: string;
@@ -72,7 +79,6 @@ type Service = {
   status?: string;
   price?: number;
   basePrice?: number;
-  views?: number;
   purchases?: number;
   createdAt?: Date;
   images?: string[];
@@ -109,15 +115,18 @@ export interface AdminPanelProps {
 
 export default function AdminPanel({ initialTab = 'dashboard', hideTabBar = false }: AdminPanelProps) {
   const [users, setUsers] = useState<User[]>([]);
-  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersLoading, setUsersLoading] = useState(true);
   const [services, setServices] = useState<Service[]>([]);
-  const [servicesLoading, setServicesLoading] = useState(false);
+  const [servicesLoading, setServicesLoading] = useState(true);
   const [showServiceModal, setShowServiceModal] = useState(false);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [couponsLoading, setCouponsLoading] = useState(false);
 
-  const [financialLoading, setFinancialLoading] = useState(false);
+  const [financialLoading, setFinancialLoading] = useState(true);
+  const [financialError, setFinancialError] = useState(false);
+  const [usersError, setUsersError] = useState(false);
+  const [servicesError, setServicesError] = useState(false);
   const [financePeriod, setFinancePeriod] = useState<'week' | 'month' | 'year'>('month');
   const [serviceOrderCounts, setServiceOrderCounts] = useState<Record<string, number>>({});
   const [financialData, setFinancialData] = useState<any>({
@@ -168,6 +177,9 @@ export default function AdminPanel({ initialTab = 'dashboard', hideTabBar = fals
     body: '',
     targetGroup: 'all'
   });
+  const [isSendingBulkNotification, setIsSendingBulkNotification] = useState(false);
+  const isSendingBulkNotificationRef = useRef(false);
+  const pendingAnnouncementRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const [newCoupon, setNewCoupon] = useState({
     name: '',
     code: '',
@@ -334,7 +346,7 @@ export default function AdminPanel({ initialTab = 'dashboard', hideTabBar = fals
       const counts: Record<string, number> = {};
       snap.docs.forEach(d => {
         const data = d.data() as any;
-        const sid = data.serviceId || data.service_id || '';
+        const sid = data.serviceId || data.service_id || data.gigId || data.gig_id || '';
         if (sid) counts[sid] = (counts[sid] || 0) + 1;
       });
       setServiceOrderCounts(counts);
@@ -355,24 +367,46 @@ export default function AdminPanel({ initialTab = 'dashboard', hideTabBar = fals
 
   async function sendEmailToUser(user: User) {
     try {
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        throw new Error('An authenticated admin session is required');
+      }
+      if (!user.email) {
+        throw new Error('This user does not have an email address on their profile.');
+      }
+
+      const idToken = await currentUser.getIdToken();
       const response = await fetch(`${CLOUD_FUNCTION_BASE_URL}/sendEmail`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
+          userId: user.id,
           to: user.email,
           name: user.name,
-          userId: user.id,
         }),
       });
       if (!response.ok) {
-        const errText = await response.text();
-        console.error('Email send error:', errText);
-        throw new Error('Failed to send email');
+        const responseBody = await response.text();
+        let errorMessage = responseBody;
+        try {
+          const errorBody = JSON.parse(responseBody);
+          errorMessage = errorBody.details
+            ? `${errorBody.error || 'Failed to send email'}: ${errorBody.details}`
+            : errorBody.code
+              ? `${errorBody.error || 'Failed to send email'} (${errorBody.code})`
+              : errorBody.error || responseBody;
+        } catch {
+          // Use the response text when the function does not return JSON.
+        }
+        throw new Error(errorMessage || `Email service returned ${response.status}.`);
       }
       return true;
     } catch (error) {
       console.error('Email send error:', error);
-      return false;
+      throw error;
     }
   }
 
@@ -382,53 +416,80 @@ export default function AdminPanel({ initialTab = 'dashboard', hideTabBar = fals
     body = `Hello ${user.name}, you have a new notification from admin.`
   ) {
     try {
+      const currentUser = auth.currentUser;
+      if (!currentUser) {
+        throw new Error('An authenticated admin session is required');
+      }
+
+      const idToken = await currentUser.getIdToken();
       const response = await fetch(`${CLOUD_FUNCTION_BASE_URL}/sendNotification`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
         body: JSON.stringify({
+          type: 'admin',
           userId: user.id,
-          name: user.name,
-          email: user.email,
           title,
           body,
         }),
       });
       if (!response.ok) {
         const errText = await response.text();
-        console.error('Notification send error:', errText);
-        throw new Error('Failed to send notification');
+        let errorMessage = errText;
+        let errorCode = '';
+        let errorDetails = '';
+        try {
+          const errorBody = JSON.parse(errText);
+          errorMessage = errorBody.error || errText;
+          errorCode = typeof errorBody.code === 'string' ? errorBody.code : '';
+          errorDetails = typeof errorBody.details === 'string' ? errorBody.details : '';
+        } catch {
+          // Keep the response text when the function does not return JSON.
+        }
+        if (response.status === 409) {
+          throw new MissingPushTokenError(user.name);
+        }
+        const detail = errorDetails
+          ? `${errorMessage}: ${errorDetails} (${errorCode || response.status})`
+          : errorCode
+            ? `${errorMessage} (${errorCode})`
+            : `${errorMessage} (HTTP ${response.status})`;
+        throw new Error(detail || `Push service returned ${response.status}.`);
       }
-      return true;
+      return;
     } catch (error) {
-      console.error('Notification send error:', error);
-      return false;
+      if (!(error instanceof MissingPushTokenError)) {
+        console.error('Notification send error:', error);
+      }
+      throw error;
     }
   }
 
   const handleSendEmail = async (userId: string) => {
     const user = users.find(u => u.id === userId);
     if (!user) return;
-    const ok = await sendEmailToUser(user);
-    if (ok) {
+    try {
+      await sendEmailToUser(user);
       Alert.alert('Success', 'Email sent successfully!');
-    } else {
-      Alert.alert('Error', 'Failed to send email.');
+    } catch (error) {
+      Alert.alert('Email not sent', error instanceof Error ? error.message : 'Email delivery failed.');
     }
   };
 
   const handleSendNotification = async (userId: string) => {
     const user = users.find(u => u.id === userId);
     if (!user) return;
-    const ok = await sendNotificationToUser(user);
-    if (ok) {
-      Alert.alert('Success', 'Notification sent successfully!');
-    } else {
-      Alert.alert('Error', 'Failed to send notification.');
+    try {
+      await sendNotificationToUser(user);
+      Alert.alert(
+        'Accepted by Expo',
+        `Expo accepted the notification for ${user.name}. This does not confirm delivery to the phone.`,
+      );
+    } catch (error) {
+      Alert.alert('Notification not sent', error instanceof Error ? error.message : 'Push notification delivery failed.');
     }
-  };
-
-  const sendBulkNotificationToUser = async (user: User, title: string, body: string) => {
-    return sendNotificationToUser(user, title, body);
   };
 
   const handleSendBulkNotification = async () => {
@@ -440,13 +501,15 @@ export default function AdminPanel({ initialTab = 'dashboard', hideTabBar = fals
     let targetUsers: User[] = [];
     switch (notificationMessage.targetGroup) {
       case 'all':
-        targetUsers = users;
+        targetUsers = users.filter(user => user.role === 'client' || user.role === 'artist');
         break;
       case 'filtered':
-        targetUsers = filteredUsers;
+        targetUsers = filteredUsers.filter(user => user.role === 'client' || user.role === 'artist');
         break;
       case 'selected':
-        targetUsers = users.filter(user => selectedUsers.includes(user.id));
+        targetUsers = users.filter(user =>
+          selectedUsers.includes(user.id) && (user.role === 'client' || user.role === 'artist'),
+        );
         break;
     }
 
@@ -454,28 +517,93 @@ export default function AdminPanel({ initialTab = 'dashboard', hideTabBar = fals
       Alert.alert('Error', 'No users selected');
       return;
     }
+    if (notificationMessage.targetGroup !== 'all' && targetUsers.length > 500) {
+      Alert.alert('Too many recipients', 'Select at most 500 clients or artists for one announcement.');
+      return;
+    }
 
     Alert.alert(
-      'Confirm Bulk Notification',
-      `Send notification to ${targetUsers.length} user(s)?`,
+      'Confirm Announcement',
+      notificationMessage.targetGroup === 'all'
+        ? 'Queue this announcement for all clients and artists? In-app history is created even when a user has no push token.'
+        : `Queue this announcement for ${targetUsers.length} selected client(s) and artist(s)?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Send',
           onPress: async () => {
-            let successCount = 0;
-            for (const user of targetUsers) {
-              const success = await sendBulkNotificationToUser(user, notificationMessage.title, notificationMessage.body);
-              if (success) successCount++;
+            if (isSendingBulkNotificationRef.current) return;
+            isSendingBulkNotificationRef.current = true;
+            setIsSendingBulkNotification(true);
+            try {
+              const currentUser = auth.currentUser;
+              if (!currentUser) throw new Error('An authenticated admin session is required');
+              const idToken = await currentUser.getIdToken();
+              const audience = notificationMessage.targetGroup === 'all' ? 'all' : 'selected';
+              const userIds = audience === 'selected' ? targetUsers.map(user => user.id) : [];
+              const fingerprint = JSON.stringify([
+                notificationMessage.title.trim(),
+                notificationMessage.body.trim(),
+                audience,
+                userIds,
+              ]);
+              if (pendingAnnouncementRef.current?.fingerprint !== fingerprint) {
+                pendingAnnouncementRef.current = {
+                  fingerprint,
+                  key: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 20)}`,
+                };
+              }
+              const idempotencyKey = pendingAnnouncementRef.current.key;
+              const response = await fetch(`${CLOUD_FUNCTION_BASE_URL}/publishAdminAnnouncement`, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${idToken}`,
+                },
+                body: JSON.stringify({
+                  data: {
+                    idempotencyKey,
+                    title: notificationMessage.title.trim(),
+                    body: notificationMessage.body.trim(),
+                    audience,
+                    ...(audience === 'selected' ? { userIds } : {}),
+                  },
+                }),
+              });
+              const responseText = await response.text();
+              let responseBody: any = {};
+              try {
+                responseBody = responseText ? JSON.parse(responseText) : {};
+              } catch {
+                throw new Error(`Announcement service returned an invalid response (${response.status}).`);
+              }
+              if (!response.ok || responseBody.error) {
+                const error = responseBody.error;
+                throw new Error(
+                  (typeof error === 'object' && error?.message) || error ||
+                  `Announcement service returned ${response.status}.`,
+                );
+              }
+              const result = responseBody.result;
+              if (typeof result?.announcementId !== 'string') {
+                throw new Error('Announcement service did not return a campaign ID.');
+              }
+              setShowBulkNotificationModal(false);
+              pendingAnnouncementRef.current = null;
+              setNotificationMessage({ title: '', body: '', targetGroup: 'all' });
+              setSelectedUsers([]);
+              setIsSelectMode(false);
+              Alert.alert(
+                result.duplicate ? 'Announcement already queued' : 'Announcement queued',
+                'The server will create persistent in-app notifications and send push notifications to users with valid registered devices.',
+              );
+            } catch (error) {
+              console.error('Announcement could not be queued:', error);
+              Alert.alert('Announcement not sent', error instanceof Error ? error.message : 'Announcement queue failed.');
+            } finally {
+              isSendingBulkNotificationRef.current = false;
+              setIsSendingBulkNotification(false);
             }
-            setShowBulkNotificationModal(false);
-            setNotificationMessage({ title: '', body: '', targetGroup: 'all' });
-            setSelectedUsers([]);
-            setIsSelectMode(false);
-            Alert.alert(
-              'Notification Results',
-              `Successfully sent to ${successCount} out of ${targetUsers.length} users`
-            );
           }
         }
       ]
@@ -1127,7 +1255,6 @@ service cloud.firestore {
       total: filteredServices.length,
       approved: filteredServices.filter(s => s.status === 'approved').length,
       pending: filteredServices.filter(s => s.status === 'pending').length,
-      totalViews: filteredServices.reduce((sum, s) => sum + (s.views || 0), 0),
       totalPurchases: filteredServices.reduce((sum, s) => sum + (s.purchases || 0), 0),
     };
 
@@ -1139,40 +1266,25 @@ service cloud.firestore {
     if (!service) return;
     try {
       setServicesLoading(true);
-      const topLevelCollection = service.type === 'service' ? 'services' : 'tickets';
-      const topDocRef = doc(db, topLevelCollection, serviceId);
-      const topSnap = await getDoc(topDocRef);
-      if (topSnap.exists()) {
-        await updateDoc(topDocRef, { status: 'approved', updatedAt: new Date() } as any);
-        console.log(`Updated status to approved at ${topLevelCollection}/${serviceId}`);
-      } else {
-        const usersRef = collection(db, 'users');
-        const usersSnap = await getDocs(usersRef);
-        let updated = false;
-        for (const userDoc of usersSnap.docs) {
-          const userServiceRef = doc(db, 'users', userDoc.id, 'services', serviceId);
-          const userServiceSnap = await getDoc(userServiceRef);
-          if (userServiceSnap.exists()) {
-            await updateDoc(userServiceRef, { status: 'approved', updatedAt: new Date() } as any);
-            console.log(`Updated status to approved at users/${userDoc.id}/services/${serviceId}`);
-            updated = true;
-            break;
-          }
-          const userTicketRef = doc(db, 'users', userDoc.id, 'tickets', serviceId);
-          const userTicketSnap = await getDoc(userTicketRef);
-          if (userTicketSnap.exists()) {
-            await updateDoc(userTicketRef, { status: 'approved', updatedAt: new Date() } as any);
-            console.log(`Updated status to approved at users/${userDoc.id}/tickets/${serviceId}`);
-            updated = true;
-            break;
-          }
-        }
-        if (!updated) {
-          console.warn('Could not find document to approve in known locations');
-        }
-      }
+      const ownerId = [service.artistId, service.userId, service.creator]
+        .find((candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0);
+      const approval = await moderateMarketplaceListing({
+        serviceId,
+        ...(ownerId ? { artistId: ownerId } : {}),
+        itemType: service.type === 'service' ? 'service' : 'ticket',
+        decision: 'approve',
+      });
       setServices(prev => prev.map(s => s.id === serviceId ? { ...s, status: 'approved' } : s));
-      Alert.alert('Success', 'Service approved');
+      if (!approval.changed) {
+        Alert.alert('Already approved', 'This listing was already approved.');
+      } else if (!approval.notificationAvailable) {
+        Alert.alert(
+          'Approved without artist notification',
+          'The listing was approved, but its owner account could not be verified for notification delivery.',
+        );
+      } else {
+        Alert.alert('Success', 'Service approved');
+      }
     } catch (error) {
       console.error('Error approving service:', error);
       Alert.alert('Error', 'Failed to approve service');
@@ -1192,49 +1304,23 @@ service cloud.firestore {
         { text: 'Suspend', style: 'destructive', onPress: async () => {
             try {
               setServicesLoading(true);
-              const topLevelCollection = service.type === 'service' ? 'services' : 'tickets';
-              try {
-                const topDocRef = doc(db, topLevelCollection, serviceId);
-                const topDocSnap = await getDoc(topDocRef);
-                if (topDocSnap.exists()) {
-                  await deleteDoc(topDocRef);
-                  console.log(`Deleted from top-level ${topLevelCollection}/${serviceId}`);
-                } else {
-                  const usersRef = collection(db, 'users');
-                  const usersSnap = await getDocs(usersRef);
-                  let deletedFromUser = false;
-                  for (const userDoc of usersSnap.docs) {
-                    const userServiceRef = doc(db, 'users', userDoc.id, 'services', serviceId);
-                    const userServiceSnap = await getDoc(userServiceRef);
-                    if (userServiceSnap.exists()) {
-                      await deleteDoc(userServiceRef);
-                      console.log(`Deleted from users/${userDoc.id}/services/${serviceId}`);
-                      deletedFromUser = true;
-                      break;
-                    }
-                  }
-                  if (!deletedFromUser) {
-                    for (const userDoc of usersSnap.docs) {
-                      const userTicketRef = doc(db, 'users', userDoc.id, 'tickets', serviceId);
-                      const userTicketSnap = await getDoc(userTicketRef);
-                      if (userTicketSnap.exists()) {
-                        await deleteDoc(userTicketRef);
-                        console.log(`Deleted from users/${userDoc.id}/tickets/${serviceId}`);
-                        deletedFromUser = true;
-                        break;
-                      }
-                    }
-                  }
-                  if (!deletedFromUser) {
-                    console.warn('Could not find service/ticket document to delete in known locations');
-                  }
-                }
-              } catch (err) {
-                console.error('Error during deletion attempt:', err);
-                throw err;
-              }
+              const ownerId = [service.artistId, service.userId, service.creator]
+                .find((candidate): candidate is string => typeof candidate === 'string' && candidate.length > 0);
+              const moderation = await moderateMarketplaceListing({
+                serviceId,
+                ...(ownerId ? { artistId: ownerId } : {}),
+                itemType: service.type === 'service' ? 'service' : 'ticket',
+                decision: 'remove',
+              });
               setServices(prev => prev.filter(s => s.id !== serviceId));
-              Alert.alert('Success', `${service.type === 'service' ? 'Service' : 'Ticket'} suspended (deleted)`);
+              if (!moderation.notificationAvailable) {
+                Alert.alert(
+                  'Removed without artist notification',
+                  'The listing was removed, but its owner account could not be verified for notification delivery.',
+                );
+              } else {
+                Alert.alert('Success', `${service.type === 'service' ? 'Service' : 'Ticket'} suspended (deleted)`);
+              }
             } catch (error) {
               console.error('❌ Error suspending (deleting) service:', error);
               Alert.alert('Error', 'Failed to suspend/delete the item from Firestore');
@@ -1251,9 +1337,9 @@ service cloud.firestore {
   };
 
   const fetchFinancialData = async () => {
+    setFinancialLoading(true);
+    setFinancialError(false);
     try {
-      setFinancialLoading(true);
-
       let totalRevenue = 0;
       let servicesRevenue = 0;
       let ticketsRevenue = 0;
@@ -1261,6 +1347,7 @@ service cloud.firestore {
       let serviceOrders = 0;
       let ticketOrders = 0;
       let pendingPayouts = 0;
+      let weeklyIncome = 0;
       const orderValues: number[] = [];
       const artistRevenueMap = new Map<string, { name: string; revenue: number; artistId: string }>();
       const monthlyRevenue = new Map<string, number>();
@@ -1268,87 +1355,130 @@ service cloud.firestore {
       const yearRevenue = new Map<string, number>();
       const now = new Date();
       const currentYear = now.getFullYear();
+      const weekStart = new Date(now);
+      weekStart.setHours(0, 0, 0, 0);
+      weekStart.setDate(weekStart.getDate() - weekStart.getDay());
       const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+      const parseDate = (value: any): Date | null => {
+        if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+        if (value?.toDate) return value.toDate();
+        if (typeof value === 'number') {
+          const date = new Date(value);
+          return Number.isNaN(date.getTime()) ? null : date;
+        }
+        if (typeof value === 'string') {
+          const date = new Date(value);
+          return Number.isNaN(date.getTime()) ? null : date;
+        }
+        return null;
+      };
 
       const getWeekId = (d: Date) => {
         const start = new Date(d);
         start.setDate(start.getDate() - start.getDay());
-        return `${start.getMonth()+1}/${start.getDate()}`;
+        const month = String(start.getMonth() + 1).padStart(2, '0');
+        const day = String(start.getDate()).padStart(2, '0');
+        return `${start.getFullYear()}-${month}-${day}`;
       };
 
       const processOrder = (orderData: any) => {
-        const price = Number(orderData.totalPrice ?? orderData.clientPrice ?? orderData.price ?? orderData.totalAmount ?? orderData.amount ?? orderData.cost ?? 0);
-        const createdAt = orderData.createdAt?.toDate?.() || orderData.date?.toDate?.() || orderData.timestamp?.toDate?.() || new Date(orderData.createdAt || orderData.date) || new Date();
-        const artistId = orderData.artistId || orderData.sellerId || orderData.providerId;
-        const artistName = orderData.artistName || orderData.sellerName || orderData.providerName || orderData.serviceName || `Artist ${artistId}`;
-        const status = orderData.status || orderData.orderStatus || 'completed';
-        const type = orderData.type || orderData.orderType || '';
-        const isTicket = type === 'ticket' || type === 'Ticket' || !!orderData.ticketName || !!orderData.eventName;
-        if (price <= 0) return;
-        totalRevenue += price;
+        if (orderData.isTestData === true) return;
+
         totalOrders++;
+        const orderType = String(orderData.type || orderData.orderType || '').toLowerCase();
+        const isTicket = orderType === 'ticket' || Boolean(orderData.ticketName || orderData.eventName);
+        if (isTicket) ticketOrders++;
+        else serviceOrders++;
+
+        const status = String(orderData.status || orderData.orderStatus || '').toLowerCase();
+        const paymentStatus = String(orderData.paymentStatus || '').toLowerCase();
+        const isExcludedRevenueStatus = ['cancelled', 'canceled', 'rejected', 'refunded', 'failed', 'declined'].includes(status);
+        const isExcludedPaymentStatus = ['refunded', 'failed', 'cancelled', 'canceled'].includes(paymentStatus);
+        if (isExcludedRevenueStatus || isExcludedPaymentStatus) return;
+
+        const price = Number(
+          orderData.totalPrice ??
+          orderData.clientPrice ??
+          orderData.price ??
+          orderData.counterOfferPrice ??
+          orderData.totalAmount ??
+          orderData.amount ??
+          orderData.cost ??
+          orderData.budget ??
+          0
+        );
+        if (!Number.isFinite(price) || price <= 0) return;
+
+        totalRevenue += price;
         orderValues.push(price);
-        if (isTicket) { ticketsRevenue += price; ticketOrders++; }
-        else { servicesRevenue += price; serviceOrders++; }
+        if (isTicket) ticketsRevenue += price;
+        else servicesRevenue += price;
+
+        const artistId = orderData.artistId || orderData.sellerId || orderData.providerId;
         if (artistId) {
+          const artistName = orderData.artistName || orderData.sellerName || orderData.providerName || orderData.serviceName || `Artist ${artistId}`;
           const existing = artistRevenueMap.get(artistId) || { name: artistName, revenue: 0, artistId };
           artistRevenueMap.set(artistId, { ...existing, revenue: existing.revenue + price });
         }
-        if (createdAt.getFullYear() === currentYear) {
-          const monthName = months[createdAt.getMonth()];
-          monthlyRevenue.set(monthName, (monthlyRevenue.get(monthName) || 0) + price);
+
+        const createdAt = parseDate(orderData.createdAt) ||
+          parseDate(orderData.orderDate) ||
+          parseDate(orderData.date) ||
+          parseDate(orderData.timestamp) ||
+          parseDate(orderData.completedAt);
+        if (createdAt) {
+          const monthKey = `${createdAt.getFullYear()}-${String(createdAt.getMonth() + 1).padStart(2, '0')}`;
+          monthlyRevenue.set(monthKey, (monthlyRevenue.get(monthKey) || 0) + price);
+          const weekId = getWeekId(createdAt);
+          weekRevenue.set(weekId, (weekRevenue.get(weekId) || 0) + price);
+          if (createdAt >= weekStart && createdAt <= now) {
+            weeklyIncome += price;
+          }
+          const yearLabel = `${createdAt.getFullYear()}`;
+          yearRevenue.set(yearLabel, (yearRevenue.get(yearLabel) || 0) + price);
         }
-        const weekId = getWeekId(createdAt);
-        weekRevenue.set(weekId, (weekRevenue.get(weekId) || 0) + price);
-        const yearLabel = `${createdAt.getFullYear()}`;
-        yearRevenue.set(yearLabel, (yearRevenue.get(yearLabel) || 0) + price);
-        if (status === 'completed' || status === 'paid' || status === 'pending_payout') {
-          pendingPayouts += price * 0.8;
+
+        if (status === 'pending_payout') {
+          pendingPayouts += price;
         }
       };
 
-      const rootCollectionsToScan = ['orders','transactions','payments','custom_orders','incomingCustomOrders','customOrders','bookings','incoming_custom_orders','clientOrders'];
-      for (const colName of rootCollectionsToScan) {
-        try {
-          const ref = collection(db, colName);
-          const snap = await getDocs(ref);
-          snap.docs.forEach(d => processOrder(d.data()));
-        } catch { /* ignore */ }
-      }
-
-      try {
-        const usersRef = collection(db, 'users');
-        const usersSnapshot = await getDocs(usersRef);
-        const userSubcollectionsToScan = ['orders', 'incoming_orders', 'custom_orders', 'incomingCustomOrders', 'incoming_custom_orders', 'transactions', 'payments', 'bookings'];
-        for (const userDoc of usersSnapshot.docs) {
-          for (const subcol of userSubcollectionsToScan) {
-            try {
-              const ref = collection(db, 'users', userDoc.id, subcol);
-              const snap = await getDocs(ref);
-              snap.docs.forEach(d => processOrder({ ...d.data(), actorName: userDoc.data().name || userDoc.id }));
-            } catch { /* ignore */ }
-          }
-        }
-      } catch { /* ignore */ }
+      const ordersSnapshot = await getDocs(collection(db, 'orders'));
+      ordersSnapshot.docs.forEach((orderDoc) => processOrder(orderDoc.data()));
 
       const averageOrderValue = orderValues.length > 0 ? totalRevenue / orderValues.length : 0;
-      const currentMonth = months[now.getMonth()];
-      const monthlyIncome = monthlyRevenue.get(currentMonth) || 0;
-      const weeklyIncome = monthlyIncome / 4;
+      const currentMonthKey = `${currentYear}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const monthlyIncome = monthlyRevenue.get(currentMonthKey) || 0;
+      const chartEndKey = Array.from(monthlyRevenue.keys())
+        .filter((monthKey) => monthKey <= currentMonthKey)
+        .sort()
+        .pop() || currentMonthKey;
+      const [chartEndYear, chartEndMonth] = chartEndKey.split('-').map(Number);
+      const chartRevenueData = Array.from({ length: 12 }, (_, index) => {
+        const monthDate = new Date(chartEndYear, chartEndMonth - 1 - (11 - index), 1);
+        const monthKey = `${monthDate.getFullYear()}-${String(monthDate.getMonth() + 1).padStart(2, '0')}`;
+        return {
+          month: monthDate.toLocaleDateString(undefined, { month: 'short', year: '2-digit' }),
+          revenue: monthlyRevenue.get(monthKey) || 0,
+        };
+      });
 
       let periodRevenue: number[] = [];
       let periodLabels: string[] = [];
       if (financePeriod === 'week') {
-        const sortedWeeks = Array.from(weekRevenue.entries()).sort((a, b) => {
-          const [mA, dA] = a[0].split('/').map(Number);
-          const [mB, dB] = b[0].split('/').map(Number);
-          return mA !== mB ? mA - mB : dA - dB;
+        const sortedWeeks = Array.from(weekRevenue.entries()).sort(([a], [b]) => a.localeCompare(b));
+        periodLabels = sortedWeeks.map(([weekStartDate]) => {
+          const date = new Date(`${weekStartDate}T00:00:00`);
+          return date.toLocaleDateString(undefined, { year: '2-digit', month: 'numeric', day: 'numeric' });
         });
-        periodLabels = sortedWeeks.map(([k]) => k);
         periodRevenue = sortedWeeks.map(([, v]) => v);
       } else if (financePeriod === 'month') {
         periodLabels = months;
-        periodRevenue = months.map(m => monthlyRevenue.get(m) || 0);
+        periodRevenue = months.map((month, index) => {
+          const monthKey = `${currentYear}-${String(index + 1).padStart(2, '0')}`;
+          return monthlyRevenue.get(monthKey) || 0;
+        });
       } else {
         periodLabels = [String(currentYear)];
         periodRevenue = [yearRevenue.get(String(currentYear)) || 0];
@@ -1363,137 +1493,47 @@ service cloud.firestore {
         totalOrders, serviceOrders, ticketOrders,
         pendingPayouts: Math.round(pendingPayouts),
         topEarners,
-        revenueData: months.map(month => ({ month, revenue: monthlyRevenue.get(month) || 0 })),
+        revenueData: chartRevenueData,
         periodRevenue, periodLabels,
       });
-    } catch {
-      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      setFinancialData({
-        totalRevenue: 0, servicesRevenue: 0, ticketsRevenue: 0,
-        weeklyIncome: 0, monthlyIncome: 0,
-        averageOrderValue: 0, totalOrders: 0, serviceOrders: 0, ticketOrders: 0,
-        pendingPayouts: 0, topEarners: [],
-        revenueData: months.map(m => ({ month: m, revenue: 0 })),
-        periodRevenue: [], periodLabels: [],
-      });
+    } catch (error) {
+      setFinancialError(true);
+      console.error('Failed to fetch admin financial statistics from orders:', error);
     } finally {
       setFinancialLoading(false);
     }
   };
 
   const fetchUsers = async () => {
+    setUsersError(false);
     try {
       setUsersLoading(true);
-      console.log('=== FIREBASE USER FETCH DEBUG ===');
-      console.log('Project ID: inevents-2fe56');
-      console.log('Fetching users from Firebase...');
-      console.log('Firebase app config:', db.app.options);
       const usersCollection = collection(db, 'users');
-      console.log('Users collection reference created');
       const usersSnapshot = await getDocs(usersCollection);
-      console.log(`Found ${usersSnapshot.docs.length} documents in 'users' collection`);
-      if (usersSnapshot.empty) {
-        console.warn('❌ Users collection is empty!');
-        console.log('Checking if collection exists...');
-        const possibleCollections = ['users', 'Users', 'user', 'accounts', 'profiles'];
-        for (const collectionName of possibleCollections) {
-          try {
-            const testCollection = collection(db, collectionName);
-            const testSnapshot = await getDocs(testCollection);
-            console.log(`Collection '${collectionName}': ${testSnapshot.docs.length} documents`);
-            if (!testSnapshot.empty) {
-              console.log(`✅ Found data in '${collectionName}' collection`);
-              console.log('Sample document:', testSnapshot.docs[0].data());
-            }
-          } catch (error) {
-            console.log(`❌ Error checking '${collectionName}':`, (error as Error).message);
-          }
-        }
-      }
 
-      const usersData = usersSnapshot.docs.map((doc, index) => {
+      const usersData = usersSnapshot.docs.map((doc) => {
         const data = doc.data();
-        console.log(`User ${index + 1} (ID: ${doc.id}):`, data);
-        const userData = {
+        const status = String(data.status || '').trim().toLowerCase();
+        return {
           id: doc.id,
           name: data.name || data.displayName || data.fullName || data.firstName || 'Unknown User',
           email: data.email || data.emailAddress || '',
           phone: data.phone || data.phoneNumber || data.mobile || '',
-          role: data.role || data.userType || data.type || data.accountType || 'client',
-          status: data.status || (data.isActive !== false ? 'active' : 'inactive') || (data.active !== false ? 'active' : 'inactive') || 'active',
+          role: String(data.role || data.userType || data.type || data.accountType || 'client').trim().toLowerCase(),
+          status: status || (data.isActive === false || data.active === false ? 'inactive' : 'active'),
           signupDate: data.signupDate?.toDate ? data.signupDate.toDate() : data.createdAt?.toDate ? data.createdAt.toDate() : data.dateCreated?.toDate ? data.dateCreated.toDate() : data.registrationDate?.toDate ? data.registrationDate.toDate() : new Date(),
           lastLogin: data.lastLogin?.toDate ? data.lastLogin.toDate() : data.lastLoginAt?.toDate ? data.lastLoginAt.toDate() : data.lastSeen?.toDate ? data.lastSeen.toDate() : data.lastActivity?.toDate ? data.lastActivity.toDate() : new Date(),
           revenue: data.revenue || data.totalEarnings || data.earnings || data.income || 0,
           region: data.region || data.location || data.country || data.city || data.area || 'Unknown',
         };
-        console.log(`Processed user ${index + 1}:`, userData);
-        return userData;
       });
 
-      console.log('=== FINAL PROCESSED USERS ===');
-      console.log(`Total processed users: ${usersData.length}`);
-      console.log('All users data:', usersData);
       setUsers(usersData);
-
-      if (usersData.length === 0) {
-        console.warn('🚨 NO USERS FOUND - TROUBLESHOOTING INFO:');
-        console.log('1. Check if users are registered in your app');
-        console.log('2. Verify Firestore security rules allow reading');
-        console.log('3. Ensure you are connected to the correct Firebase project (inevents-2fe56)');
-        console.log('4. Check if users are stored in a different collection name');
-        const sampleUsers: User[] = [
-          { id: 'sample-inevents-1', name: 'Event Organizer', email: 'organizer@inevents.com', phone: '+1234567890', role: 'artist', status: 'active', signupDate: new Date('2024-01-15'), lastLogin: new Date(), revenue: 2500, region: 'North America' },
-          { id: 'sample-inevents-2', name: 'Event Attendee', email: 'attendee@inevents.com', phone: '+1234567891', role: 'client', status: 'active', signupDate: new Date('2024-02-20'), lastLogin: new Date(), revenue: 0, region: 'Europe' },
-          { id: 'sample-inevents-3', name: 'Event Manager', email: 'manager@inevents.com', phone: '+1234567892', role: 'artist', status: 'active', signupDate: new Date('2024-03-10'), lastLogin: new Date('2024-07-25'), revenue: 1800, region: 'Asia' },
-        ];
-        setUsers(sampleUsers);
-        console.log('✅ Added sample inevents users for testing');
-        console.log('Sample users:', sampleUsers);
-      } else {
-        console.log(`✅ Loaded ${usersData.length} real users from Firebase`);
-      }
     } catch (error) {
-      console.error('❌ FIREBASE ERROR:', error);
-      const errorDetails = { message: (error as Error).message, code: (error as any).code, name: (error as Error).name, stack: (error as Error).stack };
-      console.error('Error details:', errorDetails);
-      let errorMessage = 'Unknown error occurred';
-      let troubleshootingInfo = '';
-      if (error instanceof Error) {
-        const errorCode = (error as any).code;
-        switch (errorCode) {
-          case 'permission-denied':
-            errorMessage = 'Permission denied - Check Firestore security rules';
-            troubleshootingInfo = '\n\nSolution:\n1. Update Firestore rules in Firebase Console\n2. Ensure user is authenticated\n3. Check if rules allow read access';
-            break;
-          case 'unavailable':
-            errorMessage = 'Firebase service unavailable - Check internet connection';
-            troubleshootingInfo = '\n\nSolution:\n1. Check internet connection\n2. Verify Firebase project status\n3. Try again in a few moments';
-            break;
-          case 'not-found':
-            errorMessage = 'Collection not found - Check collection name';
-            troubleshootingInfo = '\n\nSolution:\n1. Create "users" collection in Firestore\n2. Verify collection name spelling\n3. Check if data exists in Firestore Console';
-            break;
-          case 'invalid-argument':
-            errorMessage = 'Invalid query parameters';
-            troubleshootingInfo = '\n\nSolution:\n1. Check query syntax\n2. Verify field names\n3. Review console logs for details';
-            break;
-          default:
-            errorMessage = error.message || 'Failed to connect to Firebase';
-            if (error.message.includes('network')) {
-              troubleshootingInfo = '\n\nNetwork Error:\n1. Check internet connection\n2. Verify Firebase project settings\n3. Check if Firebase services are accessible';
-            } else if (error.message.includes('auth')) {
-              troubleshootingInfo = '\n\nAuthentication Error:\n1. Ensure user is logged in\n2. Check authentication configuration\n3. Verify Firebase Auth is enabled';
-            } else {
-              troubleshootingInfo = '\n\nGeneral Firebase Error:\n1. Check Firebase Console for issues\n2. Verify project configuration\n3. Review error logs for more details';
-            }
-        }
-      }
-      console.error('Firebase fetch error:', errorMessage, troubleshootingInfo);
-      const sampleUsers: User[] = [{ id: 'error-sample-1', name: 'Test User (Error Mode)', email: 'test@inevents.com', phone: '+1234567890', role: 'client', status: 'active', signupDate: new Date(), lastLogin: new Date(), revenue: 0, region: 'Test Region' }];
-      setUsers(sampleUsers);
+      setUsersError(true);
+      console.error('Failed to fetch admin users from Firestore:', error);
     } finally {
       setUsersLoading(false);
-      console.log('=== END FIREBASE FETCH ===');
     }
   };
 
@@ -1520,6 +1560,7 @@ service cloud.firestore {
   };
 
   const fetchServicesAndTickets = async () => {
+    setServicesError(false);
     try {
       setServicesLoading(true);
       console.log('=== FETCHING SERVICES AND TICKETS ===');
@@ -1537,10 +1578,9 @@ service cloud.firestore {
           category: data?.category ?? 'Uncategorized',
           creator: data?.creator ?? data?.artistId ?? data?.owner ?? 'Unknown',
           artistId: data?.artistId ?? data?.creator ?? undefined,
-          status: data?.status ?? 'pending',
+          status: String(data?.status ?? 'pending').toLowerCase(),
           price: resolveServicePrice(data),
           basePrice: resolveServiceBasePrice(data),
-          views: Number(data?.viewCount ?? data?.views ?? 0),
           purchases: Number(data?.purchases ?? data?.sales ?? 0),
           createdAt,
           images: Array.isArray(data?.images) ? data.images : [],
@@ -1571,7 +1611,6 @@ service cloud.firestore {
             status: s.status ?? 'pending',
             price: resolveServicePrice(s),
             basePrice: resolveServiceBasePrice(s),
-            views: Number(s.viewCount ?? s.views ?? 0),
             purchases: Number(s.purchases ?? s.sales ?? 0),
             createdAt,
             images: Array.isArray(s.images) ? s.images : [],
@@ -1590,6 +1629,7 @@ service cloud.firestore {
         console.log(`✅ Successfully loaded ${allItems.length} items (top-level only)`);
       }
     } catch (error) {
+      setServicesError(true);
       console.error('❌ Error fetching services and tickets:', error);
     } finally {
       setServicesLoading(false);
@@ -1613,10 +1653,9 @@ service cloud.firestore {
             category: data?.category ?? 'Uncategorized',
             creator: data?.creator ?? data?.artistId ?? 'Unknown',
             artistId: data?.artistId ?? undefined,
-            status: data?.status ?? 'pending',
+            status: String(data?.status ?? 'pending').toLowerCase(),
             price: resolveServicePrice(data),
             basePrice: resolveServiceBasePrice(data),
-            views: Number(data?.viewCount ?? data?.views ?? 0),
             purchases: Number(data?.purchases ?? data?.sales ?? 0),
             createdAt,
             images: Array.isArray(data?.images) ? data.images : [],
@@ -1644,10 +1683,9 @@ service cloud.firestore {
             category: data?.category ?? 'Uncategorized',
             creator: data?.creator ?? data?.artistId ?? 'Unknown',
             artistId: data?.artistId ?? undefined,
-            status: data?.status ?? 'pending',
+            status: String(data?.status ?? 'pending').toLowerCase(),
             price: resolveServicePrice(data),
             basePrice: resolveServiceBasePrice(data),
-            views: Number(data?.viewCount ?? data?.views ?? 0),
             purchases: Number(data?.purchases ?? data?.sales ?? 0),
             createdAt,
             images: Array.isArray(data?.images) ? data.images : [],
@@ -1665,22 +1703,21 @@ service cloud.firestore {
     };
   }, []);
 
-  // Fetch real order counts per service
+  // Keep purchase totals synchronized with real orders.
   useEffect(() => {
-    const fetchOrderCounts = async () => {
-      try {
-        const ordersRef = collection(db, 'orders');
-        const snap = await getDocs(ordersRef);
-        const counts: Record<string, number> = {};
-        snap.docs.forEach(d => {
-          const data = d.data() as any;
-          const sid = data.serviceId || data.service_id || '';
-          if (sid) counts[sid] = (counts[sid] || 0) + 1;
-        });
-        setServiceOrderCounts(counts);
-      } catch { /* ignore */ }
-    };
-    fetchOrderCounts();
+    return onSnapshot(collection(db, 'orders'), (snapshot) => {
+      const counts: Record<string, number> = {};
+      snapshot.docs.forEach((orderDoc) => {
+        const data = orderDoc.data();
+        const serviceId = data.serviceId || data.service_id || data.gigId || data.gig_id;
+        if (typeof serviceId === 'string' && serviceId) {
+          counts[serviceId] = (counts[serviceId] || 0) + 1;
+        }
+      });
+      setServiceOrderCounts(counts);
+    }, (error) => {
+      console.error('Admin service purchase-count listener failed:', error);
+    });
   }, []);
 
   const handleDeleteUser = async (userId: string) => {
@@ -1761,27 +1798,20 @@ service cloud.firestore {
   }, []);
 
   useEffect(() => {
-    const listeners: Array<() => void> = [];
-    const watchCollections = ['orders','transactions','payments','custom_orders','bookings','customOrders'];
-    for (const col of watchCollections) {
-      try {
-        const q = collection(db, col);
-        const unsub = onSnapshot(q, () => {
-          fetchFinancialData().catch(err => console.warn('Error recomputing financials on snapshot', err));
-        }, (err) => {
-          console.warn('Snapshot error for', col, err);
-        });
-        listeners.push(unsub);
-      } catch (err) {
-      }
-    }
-    try {
-      const unsubUsers = onSnapshot(collection(db, 'users'), () => {
-        fetchFinancialData().catch(err => console.warn('Error recomputing financials on users snapshot', err));
-      });
-      listeners.push(unsubUsers);
-    } catch (err) {
-    }
+    const listeners = [
+      onSnapshot(collection(db, 'orders'), () => {
+        fetchFinancialData();
+      }, (error) => {
+        setFinancialError(true);
+        console.error('Admin dashboard orders listener failed:', error);
+      }),
+      onSnapshot(collection(db, 'users'), () => {
+        fetchUsers();
+      }, (error) => {
+        setUsersError(true);
+        console.error('Admin dashboard users listener failed:', error);
+      }),
+    ];
     return () => {
       listeners.forEach(unsub => {
         try { unsub(); } catch (e) { }
@@ -1797,13 +1827,20 @@ service cloud.firestore {
       { label: 'Clients', count: users.filter(u => u?.role === 'client').length, color: Theme.colors.success, pct: users.length ? Math.round((users.filter(u => u?.role === 'client').length / users.length) * 100) : 0 },
       { label: 'Admins', count: users.filter(u => u?.role === 'admin').length, color: Theme.colors.warning, pct: users.length ? Math.round((users.filter(u => u?.role === 'admin').length / users.length) * 100) : 0 },
     ];
-    const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    const monthlyRev = months.map((m, i) => financialData.revenueData?.[i]?.revenue ?? 0);
-    const maxMonthlyRev = Math.max(...monthlyRev, 1);
-    const currentMonthIdx = new Date().getMonth();
+    const chartData = financialData.revenueData || [];
+    const monthlyRev = chartData.map((point: { month: string; revenue: number }) => point.revenue);
+    const maxMonthlyRev = Math.max(...monthlyRev);
+    const chartScale = maxMonthlyRev > 0 ? maxMonthlyRev : 1;
+    const chartHasRevenue = maxMonthlyRev > 0;
+    const currentMonthIdx = monthlyRev.length - 1;
     const prevMonthRev = currentMonthIdx > 0 ? monthlyRev[currentMonthIdx - 1] : 0;
-    const thisMonthRev = monthlyRev[currentMonthIdx];
+    const thisMonthRev = monthlyRev[currentMonthIdx] || 0;
     const revTrend = prevMonthRev > 0 ? ((thisMonthRev - prevMonthRev) / prevMonthRev) * 100 : 0;
+    const unavailableStats = [
+      usersError && 'users',
+      servicesError && 'services',
+      financialError && 'orders and revenue',
+    ].filter(Boolean);
 
     return (
     <ScrollView
@@ -1812,25 +1849,30 @@ service cloud.firestore {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
       <View style={styles.header}>
-        <Text style={{ fontSize: 26, fontWeight: '800', color: '#111', letterSpacing: -0.5 }}>Admin Dashboard</Text>
+        <Text style={{ fontSize: 26, fontWeight: '800', color: '#042C57', letterSpacing: -0.5 }}>Admin Dashboard</Text>
         <Text style={{ fontSize: 13, color: '#888', marginTop: 4 }}>{new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</Text>
       </View>
+      {unavailableStats.length > 0 && (
+        <Text style={{ color: Theme.colors.error, fontSize: 13, marginBottom: 12 }}>
+          Could not refresh {unavailableStats.join(', ')} statistics. Pull down to retry.
+        </Text>
+      )}
 
       <View style={{ marginBottom: 20 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 }}>
           <TouchableOpacity onPress={() => setActiveTab('users')} style={{ flex: 1, backgroundColor: 'white', borderRadius: 16, padding: 16, marginRight: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
-            <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: '#eef2ff', justifyContent: 'center', alignItems: 'center', marginBottom: 12 }}>
+            <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: '#FFFFF0', justifyContent: 'center', alignItems: 'center', marginBottom: 12 }}>
               <Users size={22} color={Theme.colors.primary} />
             </View>
-            <Text style={{ fontSize: 22, fontWeight: '800', color: '#111' }}>{totalUsers}</Text>
+            <Text style={{ fontSize: 22, fontWeight: '800', color: '#042C57' }}>{usersError ? '—' : usersLoading ? '…' : totalUsers}</Text>
             <Text style={{ fontSize: 13, color: '#888', marginTop: 2 }}>Total users</Text>
-            <Text style={{ fontSize: 12, color: Theme.colors.success, fontWeight: '600', marginTop: 4 }}>{activeUsers} active</Text>
+            <Text style={{ fontSize: 12, color: Theme.colors.success, fontWeight: '600', marginTop: 4 }}>{usersError ? 'Unavailable' : usersLoading ? 'Loading…' : `${activeUsers} active`}</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => setActiveTab('financial')} style={{ flex: 1, backgroundColor: 'white', borderRadius: 16, padding: 16, marginLeft: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
             <View style={{ width: 44, height: 44, borderRadius: 14, backgroundColor: '#ecfdf5', justifyContent: 'center', alignItems: 'center', marginBottom: 12 }}>
               <DollarSign size={22} color={Theme.colors.success} />
             </View>
-            <Text style={{ fontSize: 22, fontWeight: '800', color: '#111' }}>${totalRevenue.toLocaleString()}</Text>
+            <Text style={{ fontSize: 22, fontWeight: '800', color: '#042C57' }}>{financialError ? '—' : financialLoading ? '…' : `$${totalRevenue.toLocaleString()}`}</Text>
             <Text style={{ fontSize: 13, color: '#888', marginTop: 2 }}>Total revenue</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 4 }}>
               {revTrend >= 0
@@ -1847,7 +1889,7 @@ service cloud.firestore {
             <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#fffbeb', justifyContent: 'center', alignItems: 'center', marginBottom: 8 }}>
               <ClipboardCheck size={20} color={Theme.colors.warning} />
             </View>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: '#111' }}>{pendingServices}</Text>
+            <Text style={{ fontSize: 20, fontWeight: '800', color: '#042C57' }}>{servicesError ? '—' : servicesLoading ? '…' : pendingServices}</Text>
             <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>Pending</Text>
             <Text style={{ fontSize: 11, color: '#aaa', marginTop: 2 }}>Need approval</Text>
           </TouchableOpacity>
@@ -1855,57 +1897,97 @@ service cloud.firestore {
             <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#f0f9ff', justifyContent: 'center', alignItems: 'center', marginBottom: 8 }}>
               <BarChart3 size={20} color={Theme.colors.info} />
             </View>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: '#111' }}>{orders}</Text>
+            <Text style={{ fontSize: 20, fontWeight: '800', color: '#042C57' }}>{financialError ? '—' : financialLoading ? '…' : orders}</Text>
             <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>Orders</Text>
-            <Text style={{ fontSize: 11, color: '#aaa', marginTop: 2 }}>{financialData.serviceOrders} svc · {financialData.ticketOrders} tkt</Text>
+            <Text style={{ fontSize: 11, color: '#aaa', marginTop: 2 }}>{financialError ? 'Unavailable' : financialLoading ? 'Loading…' : `${financialData.serviceOrders} svc · ${financialData.ticketOrders} tkt`}</Text>
           </View>
           <View style={{ flex: 1, backgroundColor: 'white', borderRadius: 16, padding: 14, marginLeft: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
             <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#fdf2f8', justifyContent: 'center', alignItems: 'center', marginBottom: 8 }}>
               <TrendingUp size={20} color="#db2777" />
             </View>
-            <Text style={{ fontSize: 20, fontWeight: '800', color: '#111' }}>{financialData.averageOrderValue.toLocaleString()}</Text>
+            <Text style={{ fontSize: 20, fontWeight: '800', color: '#042C57' }}>{financialError ? '—' : financialLoading ? '…' : financialData.averageOrderValue.toLocaleString()}</Text>
             <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>Avg order</Text>
             <Text style={{ fontSize: 11, color: '#aaa', marginTop: 2 }}>${(financialData.monthlyIncome / 1000).toFixed(0)}k/month</Text>
           </View>
         </View>
       </View>
 
-      <Card style={{ marginBottom: 20, padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
+      <View style={{ marginBottom: 20, padding: 20, borderRadius: 16, backgroundColor: 'white', shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
           <View>
-            <Text style={{ fontSize: 17, fontWeight: '700', color: '#111' }}>Monthly Revenue</Text>
-            <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{months[currentMonthIdx]} ${thisMonthRev.toLocaleString()} · {revTrend >= 0 ? '+' : ''}{Math.abs(revTrend).toFixed(0)}% MoM</Text>
+            <Text style={{ fontSize: 17, fontWeight: '700', color: '#042C57' }}>Revenue by Month</Text>
+            <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>
+              {financialError ? 'Revenue data unavailable' : financialLoading ? 'Loading revenue…' : chartData.length ? `${chartData[chartData.length - 1].month}: $${thisMonthRev.toLocaleString()} · ${prevMonthRev > 0 ? `${revTrend >= 0 ? '+' : ''}${revTrend.toFixed(0)}% MoM` : 'Most recent 12 months'}` : 'No dated revenue orders found'}
+            </Text>
           </View>
-          <TouchableOpacity onPress={fetchFinancialData} style={{ backgroundColor: '#f5f5f5', width: 36, height: 36, borderRadius: 10, justifyContent: 'center', alignItems: 'center' }}>
+          <TouchableOpacity onPress={fetchFinancialData} style={{ backgroundColor: '#FFFFF0', width: 36, height: 36, borderRadius: 10, justifyContent: 'center', alignItems: 'center' }}>
             <Activity size={18} color="#666" />
           </TouchableOpacity>
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: 100, justifyContent: 'space-between', marginBottom: 8 }}>
-          {months.slice(0, 12).map((m, i) => {
-            const height = (monthlyRev[i] / maxMonthlyRev) * 85;
-            const isCurrent = i === currentMonthIdx;
-            return (
-              <View key={m} style={{ flex: 1, alignItems: 'center', marginHorizontal: 2 }}>
-                <View style={{
-                  width: '80%', height: Math.max(height, 4),
-                  backgroundColor: isCurrent ? Theme.colors.primary : '#e5e7eb',
-                  borderTopLeftRadius: 6, borderTopRightRadius: 6, borderBottomLeftRadius: 2, borderBottomRightRadius: 2,
-                }} />
+        {financialError ? (
+          <View style={{ height: 112, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontSize: 13, color: Theme.colors.error }}>Revenue chart unavailable. Pull down to retry.</Text>
+          </View>
+        ) : financialLoading ? (
+          <View style={{ height: 112, alignItems: 'center', justifyContent: 'center' }}>
+            <ActivityIndicator color={Theme.colors.primary} />
+            <Text style={{ fontSize: 12, color: '#888', marginTop: 8 }}>Loading chart data…</Text>
+          </View>
+        ) : !chartHasRevenue ? (
+          <View style={{ height: 112, alignItems: 'center', justifyContent: 'center' }}>
+            <Text style={{ fontSize: 13, color: '#888' }}>No revenue orders with valid amounts and dates were found.</Text>
+          </View>
+        ) : (
+          <>
+            <View style={{ flexDirection: 'row', height: 112, marginBottom: 8 }}>
+              <View style={{ width: 42, height: 100, justifyContent: 'space-between', paddingRight: 6 }}>
+                {[1, 0.5, 0].map((fraction) => (
+                  <Text key={fraction} numberOfLines={1} style={{ fontSize: 9, color: '#9ca3af', textAlign: 'right' }}>
+                    {Math.round(maxMonthlyRev * fraction).toLocaleString()}
+                  </Text>
+                ))}
               </View>
-            );
-          })}
-        </View>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 2 }}>
-          {['J','F','M','A','M','J','J','A','S','O','N','D'].map((m, i) => (
-            <Text key={`ml-${i}`} style={{ flex: 1, textAlign: 'center', fontSize: 10, fontWeight: i === currentMonthIdx ? '700' : '400', color: i === currentMonthIdx ? Theme.colors.primary : '#bbb' }}>{m}</Text>
-          ))}
-        </View>
-      </Card>
+              <View style={{ flex: 1, height: 100, justifyContent: 'space-between' }}>
+                {[0, 1, 2].map((line) => (
+                  <View key={line} style={{ position: 'absolute', top: line * 50, left: 0, right: 0, height: 1, backgroundColor: '#eef0f4' }} />
+                ))}
+                <View style={{ flex: 1, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between' }}>
+                  {chartData.map((point: { month: string; revenue: number }, index: number) => {
+                    const barHeight = (monthlyRev[index] / chartScale) * 88;
+                    const isLatest = index === currentMonthIdx;
+                    return (
+                      <View key={point.month} style={{ flex: 1, height: '100%', alignItems: 'center', justifyContent: 'flex-end', marginHorizontal: 1 }}>
+                        <View
+                          accessibilityLabel={`${point.month}: ${point.revenue.toLocaleString()} revenue`}
+                          style={{
+                            width: '72%',
+                            height: monthlyRev[index] > 0 ? Math.max(barHeight, 3) : 2,
+                            backgroundColor: isLatest ? Theme.colors.primary : monthlyRev[index] > 0 ? '#91a2e8' : '#e5e7eb',
+                            borderTopLeftRadius: 4,
+                            borderTopRightRadius: 4,
+                          }}
+                        />
+                      </View>
+                    );
+                  })}
+                </View>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', marginLeft: 42 }}>
+              {chartData.map((point: { month: string }, index: number) => (
+                <Text key={point.month} style={{ flex: 1, textAlign: 'center', fontSize: 9, fontWeight: index === currentMonthIdx ? '700' : '400', color: index === currentMonthIdx ? Theme.colors.primary : '#9ca3af' }}>
+                  {point.month.split(' ')[0][0]}
+                </Text>
+              ))}
+            </View>
+          </>
+        )}
+      </View>
 
       <View style={{ marginBottom: 20 }}>
-        <Text style={{ fontSize: 17, fontWeight: '700', color: '#111', marginBottom: 14 }}>Platform Insights</Text>
+        <Text style={{ fontSize: 17, fontWeight: '700', color: '#042C57', marginBottom: 14 }}>Platform Insights</Text>
         <Card style={{ padding: 20, borderRadius: 16, marginBottom: 12, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
-          <Text style={{ fontSize: 15, fontWeight: '600', color: '#333', marginBottom: 16 }}>Users by Role</Text>
+          <Text style={{ fontSize: 15, fontWeight: '600', color: '#042C57', marginBottom: 16 }}>Users by Role</Text>
           {roleDistData.map(item => (
             <View key={item.label} style={{ marginBottom: 14 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 }}>
@@ -1913,7 +1995,7 @@ service cloud.firestore {
                   <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: item.color, marginRight: 8 }} />
                   <Text style={{ fontSize: 14, color: '#555' }}>{item.label}</Text>
                 </View>
-                <Text style={{ fontSize: 14, fontWeight: '700', color: '#111' }}>{item.count} · {item.pct}%</Text>
+                <Text style={{ fontSize: 14, fontWeight: '700', color: '#042C57' }}>{usersError ? '—' : `${item.count} · ${item.pct}%`}</Text>
               </View>
               <View style={{ height: 8, backgroundColor: '#f0f0f0', borderRadius: 4, overflow: 'hidden' }}>
                 <View style={{ width: `${item.pct}%`, height: '100%', backgroundColor: item.color, borderRadius: 4 }} />
@@ -1922,7 +2004,7 @@ service cloud.firestore {
           ))}
         </Card>
         <Card style={{ padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
-          <Text style={{ fontSize: 15, fontWeight: '600', color: '#333', marginBottom: 16 }}>Revenue Breakdown</Text>
+          <Text style={{ fontSize: 15, fontWeight: '600', color: '#042C57', marginBottom: 16 }}>Revenue Breakdown</Text>
           {(() => {
             const svcPct = financialData.totalRevenue > 0 ? Math.round((financialData.servicesRevenue / financialData.totalRevenue) * 100) : 0;
             return (
@@ -1935,18 +2017,18 @@ service cloud.firestore {
                   <View style={{ alignItems: 'center' }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
                       <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: Theme.colors.primary, marginRight: 6 }} />
-                      <Text style={{ fontSize: 14, fontWeight: '600', color: '#333' }}>Services</Text>
+                      <Text style={{ fontSize: 14, fontWeight: '600', color: '#042C57' }}>Services</Text>
                     </View>
-                    <Text style={{ fontSize: 20, fontWeight: '800', color: '#111' }}>${(financialData.servicesRevenue / 1000).toFixed(1)}k</Text>
-                    <Text style={{ fontSize: 12, color: '#888' }}>{svcPct}% · {financialData.serviceOrders} orders</Text>
+                    <Text style={{ fontSize: 20, fontWeight: '800', color: '#042C57' }}>{financialError ? '—' : `$${(financialData.servicesRevenue / 1000).toFixed(1)}k`}</Text>
+                    <Text style={{ fontSize: 12, color: '#888' }}>{financialError ? 'Unavailable' : `${svcPct}% · ${financialData.serviceOrders} orders`}</Text>
                   </View>
                   <View style={{ alignItems: 'center' }}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
                       <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: '#f59e0b', marginRight: 6 }} />
-                      <Text style={{ fontSize: 14, fontWeight: '600', color: '#333' }}>Tickets</Text>
+                      <Text style={{ fontSize: 14, fontWeight: '600', color: '#042C57' }}>Tickets</Text>
                     </View>
-                    <Text style={{ fontSize: 20, fontWeight: '800', color: '#111' }}>${(financialData.ticketsRevenue / 1000).toFixed(1)}k</Text>
-                    <Text style={{ fontSize: 12, color: '#888' }}>{100 - svcPct}% · {financialData.ticketOrders} orders</Text>
+                    <Text style={{ fontSize: 20, fontWeight: '800', color: '#042C57' }}>{financialError ? '—' : `$${(financialData.ticketsRevenue / 1000).toFixed(1)}k`}</Text>
+                    <Text style={{ fontSize: 12, color: '#888' }}>{financialError ? 'Unavailable' : `${100 - svcPct}% · ${financialData.ticketOrders} orders`}</Text>
                   </View>
                 </View>
               </View>
@@ -1956,10 +2038,10 @@ service cloud.firestore {
       </View>
 
       <Card style={{ padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
-        <Text style={{ fontSize: 17, fontWeight: '700', color: '#111', marginBottom: 16 }}>Quick Actions</Text>
+        <Text style={{ fontSize: 17, fontWeight: '700', color: '#042C57', marginBottom: 16 }}>Quick Actions</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>
           <TouchableOpacity onPress={() => setActiveTab('users')} style={{ alignItems: 'center', marginRight: 20, width: 80 }}>
-            <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: '#eef2ff', justifyContent: 'center', alignItems: 'center', marginBottom: 8 }}>
+            <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: '#FFFFF0', justifyContent: 'center', alignItems: 'center', marginBottom: 8 }}>
               <Users size={24} color={Theme.colors.primary} />
             </View>
             <Text style={{ fontSize: 12, fontWeight: '600', color: '#555', textAlign: 'center' }}>Users</Text>
@@ -1983,7 +2065,7 @@ service cloud.firestore {
             <Text style={{ fontSize: 12, fontWeight: '600', color: '#555', textAlign: 'center' }}>Coupons</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={onRefresh} style={{ alignItems: 'center', marginRight: 20, width: 80 }}>
-            <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: '#f5f5f5', justifyContent: 'center', alignItems: 'center', marginBottom: 8 }}>
+            <View style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: '#FFFFF0', justifyContent: 'center', alignItems: 'center', marginBottom: 8 }}>
               <Activity size={24} color="#666" />
             </View>
             <Text style={{ fontSize: 12, fontWeight: '600', color: '#555', textAlign: 'center' }}>Refresh</Text>
@@ -2239,10 +2321,6 @@ service cloud.firestore {
                     )}
                     <View style={styles.serviceStats}>
                       <View style={styles.serviceStat}>
-                        <Eye size={14} color={Theme.colors.textLight} />
-                        <Text style={styles.serviceStatText}>{item.views ?? 0}</Text>
-                      </View>
-                      <View style={styles.serviceStat}>
                         <ShoppingBag size={14} color={Theme.colors.textLight} />
                         <Text style={styles.serviceStatText}>{serviceOrderCounts[item.id] ?? item.purchases ?? 0}</Text>
                       </View>
@@ -2275,6 +2353,13 @@ service cloud.firestore {
 
   const renderServiceModal = () => {
     const service = selectedService;
+    const artist = users.find((user) => user.id === service?.artistId);
+    const storedArtistName = service?.artistName || artist?.name ||
+      (service?.creator !== service?.artistId ? service?.creator : undefined);
+    const artistName = typeof storedArtistName === 'string' &&
+      !/^https?:\/\//i.test(storedArtistName)
+      ? storedArtistName
+      : 'Unknown Artist';
     const allItems = [
       ...(Array.isArray(service?.items) ? service.items : []),
       ...(Array.isArray(service?.options) ? service.options : []),
@@ -2313,7 +2398,7 @@ service cloud.firestore {
               </View>
               <View style={{ marginBottom: 8 }}>
                 <Text style={{ fontWeight: '600', color: Theme.colors.textLight, fontSize: 12 }}>ARTIST</Text>
-                <Text style={{ fontSize: 16, color: Theme.colors.textDark }}>{service.creator || service.artistId || 'Unknown'}</Text>
+                <Text style={{ fontSize: 16, color: Theme.colors.textDark }}>{artistName}</Text>
               </View>
               {service.description && (
                 <View style={{ marginBottom: 8 }}>
@@ -2343,11 +2428,7 @@ service cloud.firestore {
               )}
               <View style={{ flexDirection: 'row', justifyContent: 'space-around', paddingVertical: 16, borderTopWidth: 1, borderTopColor: '#eee', marginTop: 8 }}>
                 <View style={{ alignItems: 'center' }}>
-                  <Text style={{ fontSize: 20, fontWeight: 'bold', color: Theme.colors.textDark }}>{service.views ?? service.viewCount ?? 0}</Text>
-                  <Text style={{ fontSize: 12, color: Theme.colors.textLight }}>Views</Text>
-                </View>
-                <View style={{ alignItems: 'center' }}>
-                  <Text style={{ fontSize: 20, fontWeight: 'bold', color: Theme.colors.textDark }}>{service.purchases ?? 0}</Text>
+                  <Text style={{ fontSize: 20, fontWeight: 'bold', color: Theme.colors.textDark }}>{(serviceOrderCounts[service.id] ?? service.purchases ?? service.sales ?? 0).toLocaleString()}</Text>
                   <Text style={{ fontSize: 12, color: Theme.colors.textLight }}>Purchases</Text>
                 </View>
                 <View style={{ alignItems: 'center' }}>
@@ -2386,7 +2467,7 @@ service cloud.firestore {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
       <View style={{ marginBottom: 20 }}>
-        <Text style={{ fontSize: 26, fontWeight: '800', color: '#111', letterSpacing: -0.5 }}>Financial Overview</Text>
+        <Text style={{ fontSize: 26, fontWeight: '800', color: '#042C57', letterSpacing: -0.5 }}>Financial Overview</Text>
         <Text style={{ fontSize: 13, color: '#888', marginTop: 4 }}>
           ${totalRev.toLocaleString()} total · {financialData.totalOrders} orders
           {financialLoading && ' · loading...'}
@@ -2411,11 +2492,11 @@ service cloud.firestore {
           <View style={{ marginBottom: 20 }}>
             <View style={{ flexDirection: 'row', marginBottom: 12 }}>
               <View style={{ flex: 1, backgroundColor: 'white', borderRadius: 16, padding: 16, marginRight: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
-                <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#eef2ff', justifyContent: 'center', alignItems: 'center', marginBottom: 10 }}>
+                <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: '#FFFFF0', justifyContent: 'center', alignItems: 'center', marginBottom: 10 }}>
                   <DollarSign size={20} color={Theme.colors.primary} />
                 </View>
                 <Text style={{ fontSize: 11, color: '#888', marginBottom: 2 }}>Services Revenue</Text>
-                <Text style={{ fontSize: 22, fontWeight: '800', color: '#111' }}>${financialData.servicesRevenue.toLocaleString()}</Text>
+                <Text style={{ fontSize: 22, fontWeight: '800', color: '#042C57' }}>${financialData.servicesRevenue.toLocaleString()}</Text>
                 <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{financialData.serviceOrders} orders · {svcPct}%</Text>
               </View>
               <View style={{ flex: 1, backgroundColor: 'white', borderRadius: 16, padding: 16, marginLeft: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
@@ -2423,7 +2504,7 @@ service cloud.firestore {
                   <BarChart3 size={20} color="#f59e0b" />
                 </View>
                 <Text style={{ fontSize: 11, color: '#888', marginBottom: 2 }}>Tickets Revenue</Text>
-                <Text style={{ fontSize: 22, fontWeight: '800', color: '#111' }}>${financialData.ticketsRevenue.toLocaleString()}</Text>
+                <Text style={{ fontSize: 22, fontWeight: '800', color: '#042C57' }}>${financialData.ticketsRevenue.toLocaleString()}</Text>
                 <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{financialData.ticketOrders} orders · {100 - svcPct}%</Text>
               </View>
             </View>
@@ -2431,7 +2512,7 @@ service cloud.firestore {
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                 <View>
                   <Text style={{ fontSize: 11, color: '#888', marginBottom: 2 }}>Total Revenue</Text>
-                  <Text style={{ fontSize: 28, fontWeight: '800', color: '#111' }}>${totalRev.toLocaleString()}</Text>
+                  <Text style={{ fontSize: 28, fontWeight: '800', color: '#042C57' }}>${totalRev.toLocaleString()}</Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: momGrowth >= 0 ? '#ecfdf5' : '#fef2f2', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 }}>
@@ -2449,17 +2530,17 @@ service cloud.firestore {
           <View style={{ flexDirection: 'row', marginBottom: 20 }}>
             <View style={{ flex: 1, backgroundColor: 'white', borderRadius: 16, padding: 14, marginRight: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2, alignItems: 'center' }}>
               <Text style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>Avg Order</Text>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: '#111' }}>${financialData.averageOrderValue.toLocaleString()}</Text>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: '#042C57' }}>${financialData.averageOrderValue.toLocaleString()}</Text>
               <Text style={{ fontSize: 10, color: '#bbb', marginTop: 2 }}>Per transaction</Text>
             </View>
             <View style={{ flex: 1, backgroundColor: 'white', borderRadius: 16, padding: 14, marginHorizontal: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2, alignItems: 'center' }}>
               <Text style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>Monthly</Text>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: '#111' }}>${financialData.monthlyIncome.toLocaleString()}</Text>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: '#042C57' }}>${financialData.monthlyIncome.toLocaleString()}</Text>
               <Text style={{ fontSize: 10, color: '#bbb', marginTop: 2 }}>Current month</Text>
             </View>
             <View style={{ flex: 1, backgroundColor: 'white', borderRadius: 16, padding: 14, marginLeft: 6, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2, alignItems: 'center' }}>
               <Text style={{ fontSize: 11, color: '#888', marginBottom: 6 }}>Payouts</Text>
-              <Text style={{ fontSize: 18, fontWeight: '800', color: '#111' }}>${financialData.pendingPayouts.toLocaleString()}</Text>
+              <Text style={{ fontSize: 18, fontWeight: '800', color: '#042C57' }}>${financialData.pendingPayouts.toLocaleString()}</Text>
               <Text style={{ fontSize: 10, color: '#bbb', marginTop: 2 }}>To artists</Text>
             </View>
           </View>
@@ -2467,7 +2548,7 @@ service cloud.firestore {
           <Card style={{ marginBottom: 20, padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
               <View>
-                <Text style={{ fontSize: 17, fontWeight: '700', color: '#111' }}>Revenue by {financePeriod}</Text>
+                <Text style={{ fontSize: 17, fontWeight: '700', color: '#042C57' }}>Revenue by {financePeriod}</Text>
                 <Text style={{ fontSize: 12, color: '#888', marginTop: 2 }}>{periodLabels.length} periods tracked</Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -2500,33 +2581,33 @@ service cloud.firestore {
           </Card>
 
           <Card style={{ marginBottom: 20, padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
-            <Text style={{ fontSize: 17, fontWeight: '700', color: '#111', marginBottom: 20 }}>Revenue Breakdown</Text>
+            <Text style={{ fontSize: 17, fontWeight: '700', color: '#042C57', marginBottom: 20 }}>Revenue Breakdown</Text>
             <View style={{ flexDirection: 'row', height: 28, borderRadius: 14, overflow: 'hidden', marginBottom: 20 }}>
               <View style={{ flex: svcPct, backgroundColor: Theme.colors.primary }} />
               <View style={{ flex: 100 - svcPct, backgroundColor: '#f59e0b' }} />
             </View>
             <View style={{ flexDirection: 'row' }}>
-              <View style={{ flex: 1, backgroundColor: '#eef2ff', borderRadius: 12, padding: 14, marginRight: 8 }}>
+              <View style={{ flex: 1, backgroundColor: '#FFFFF0', borderRadius: 12, padding: 14, marginRight: 8 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
                   <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: Theme.colors.primary, marginRight: 8 }} />
-                  <Text style={{ fontSize: 15, fontWeight: '700', color: '#111' }}>Services</Text>
+                  <Text style={{ fontSize: 15, fontWeight: '700', color: '#042C57' }}>Services</Text>
                 </View>
-                <Text style={{ fontSize: 24, fontWeight: '800', color: '#111', marginBottom: 4 }}>${(financialData.servicesRevenue / 1000).toFixed(1)}k</Text>
+                <Text style={{ fontSize: 24, fontWeight: '800', color: '#042C57', marginBottom: 4 }}>${(financialData.servicesRevenue / 1000).toFixed(1)}k</Text>
                 <Text style={{ fontSize: 12, color: '#888' }}>{svcPct}% · {financialData.serviceOrders} orders</Text>
               </View>
               <View style={{ flex: 1, backgroundColor: '#fef3e8', borderRadius: 12, padding: 14, marginLeft: 8 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
                   <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: '#f59e0b', marginRight: 8 }} />
-                  <Text style={{ fontSize: 15, fontWeight: '700', color: '#111' }}>Tickets</Text>
+                  <Text style={{ fontSize: 15, fontWeight: '700', color: '#042C57' }}>Tickets</Text>
                 </View>
-                <Text style={{ fontSize: 24, fontWeight: '800', color: '#111', marginBottom: 4 }}>${(financialData.ticketsRevenue / 1000).toFixed(1)}k</Text>
+                <Text style={{ fontSize: 24, fontWeight: '800', color: '#042C57', marginBottom: 4 }}>${(financialData.ticketsRevenue / 1000).toFixed(1)}k</Text>
                 <Text style={{ fontSize: 12, color: '#888' }}>{100 - svcPct}% · {financialData.ticketOrders} orders</Text>
               </View>
             </View>
           </Card>
 
           <Card style={{ marginBottom: 20, padding: 20, borderRadius: 16, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.06, shadowRadius: 8, elevation: 2 }}>
-            <Text style={{ fontSize: 17, fontWeight: '700', color: '#111', marginBottom: 20 }}>Top Earners</Text>
+            <Text style={{ fontSize: 17, fontWeight: '700', color: '#042C57', marginBottom: 20 }}>Top Earners</Text>
             {financialData.topEarners.length > 0 ? (
               financialData.topEarners.map((earner: { artistId: string; name: string; revenue: number }, index: number) => {
                 const maxRevenue = financialData.topEarners[0]?.revenue || 1;
@@ -2538,9 +2619,9 @@ service cloud.firestore {
                         <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: index === 0 ? '#fbbf24' : index === 1 ? '#e5e7eb' : index === 2 ? '#d97706' : '#eef2ff', justifyContent: 'center', alignItems: 'center', marginRight: 12 }}>
                           <Text style={{ color: index <= 2 ? 'white' : Theme.colors.primary, fontSize: 13, fontWeight: '800' }}>{index + 1}</Text>
                         </View>
-                        <Text style={{ fontSize: 15, fontWeight: '600', color: '#333' }}>{earner.name}</Text>
+                        <Text style={{ fontSize: 15, fontWeight: '600', color: '#042C57' }}>{earner.name}</Text>
                       </View>
-                      <Text style={{ fontSize: 16, fontWeight: '800', color: '#111' }}>${earner.revenue.toLocaleString()}</Text>
+                      <Text style={{ fontSize: 16, fontWeight: '800', color: '#042C57' }}>${earner.revenue.toLocaleString()}</Text>
                     </View>
                     <View style={{ height: 8, backgroundColor: '#f0f0f0', borderRadius: 4, overflow: 'hidden', marginLeft: 44 }}>
                       <View style={{ width: `${earnPct}%`, height: '100%', backgroundColor: index === 0 ? '#fbbf24' : Theme.colors.primary, borderRadius: 4 }} />
@@ -2867,11 +2948,11 @@ service cloud.firestore {
               </View>
 
               <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}>
-                <View style={{ backgroundColor: '#f5f5f5', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
+                <View style={{ backgroundColor: '#FFFFF0', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 }}>
                   <Text style={{ fontSize: 11, color: '#666' }}>{item.scope === 'all' ? 'All services' : '1 service'}</Text>
                 </View>
                 {Number(item.minOrderAmount) > 0 && (
-                  <View style={{ backgroundColor: '#f5f5f5', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginLeft: 6 }}>
+                  <View style={{ backgroundColor: '#FFFFF0', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6, marginLeft: 6 }}>
                     <Text style={{ fontSize: 11, color: '#666' }}>Min ${Number(item.minOrderAmount)}</Text>
                   </View>
                 )}
@@ -2945,7 +3026,7 @@ service cloud.firestore {
               </TouchableOpacity>
               <TouchableOpacity style={[styles.modalButton, styles.notificationButton]} onPress={() => handleSendNotification(selectedUser.id)}>
                 <Bell size={16} color="white" />
-                <Text style={styles.modalButtonText}>Send Notification</Text>
+                <Text style={styles.modalButtonText}>Send Phone Push</Text>
               </TouchableOpacity>
             </View>
           </ScrollView>
@@ -2985,17 +3066,17 @@ service cloud.firestore {
         <View style={{ backgroundColor: 'white', borderRadius: 16, width: '88%', maxHeight: '92%', overflow: 'hidden' }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#f0f0f0' }}>
             <Text style={{ fontWeight: 'bold', fontSize: 18 }}>Create Coupon</Text>
-            <TouchableOpacity onPress={() => { setShowCreateCouponModal(false); resetNewCouponForm(); }} style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#f5f5f5', justifyContent: 'center', alignItems: 'center' }}>
+            <TouchableOpacity onPress={() => { setShowCreateCouponModal(false); resetNewCouponForm(); }} style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: '#FFFFF0', justifyContent: 'center', alignItems: 'center' }}>
               <X size={16} color="#666" />
             </TouchableOpacity>
           </View>
           <ScrollView style={{ paddingHorizontal: 20, paddingTop: 16, paddingBottom: 8 }}>
             <Text style={{ fontSize: 12, fontWeight: '600', color: '#888', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>Coupon Details</Text>
             <Text style={{ fontSize: 12, color: Theme.colors.textLight, marginBottom: 4 }}>Name</Text>
-            <TextInput placeholder="e.g. Summer Sale" value={newCoupon.name} onChangeText={text => setNewCoupon(prev => ({ ...prev, name: text }))} style={{ borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, marginBottom: 12, fontSize: 14, backgroundColor: '#fafafa' }} />
+            <TextInput placeholder="e.g. Summer Sale" value={newCoupon.name} onChangeText={text => setNewCoupon(prev => ({ ...prev, name: text }))} style={{ borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, marginBottom: 12, fontSize: 14, backgroundColor: '#FFFFF0' }} />
             <Text style={{ fontSize: 12, color: Theme.colors.textLight, marginBottom: 4 }}>Code</Text>
             <View style={{ flexDirection: 'row', marginBottom: 12 }}>
-              <TextInput placeholder="e.g. SUMMER20" value={newCoupon.code} onChangeText={text => setNewCoupon(prev => ({ ...prev, code: text.toUpperCase() }))} style={{ flex: 1, borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, marginRight: 8, fontSize: 14, backgroundColor: '#fafafa', fontFamily: 'monospace' }} autoCapitalize="characters" />
+              <TextInput placeholder="e.g. SUMMER20" value={newCoupon.code} onChangeText={text => setNewCoupon(prev => ({ ...prev, code: text.toUpperCase() }))} style={{ flex: 1, borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, marginRight: 8, fontSize: 14, backgroundColor: '#FFFFF0', fontFamily: 'monospace' }} autoCapitalize="characters" />
               <TouchableOpacity onPress={() => { const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'; let code = ''; for (let i = 0; i < 8; i++) code += chars[Math.floor(Math.random() * chars.length)]; setNewCoupon(prev => ({ ...prev, code })); }} style={{ backgroundColor: Theme.colors.primary, paddingHorizontal: 14, borderRadius: 10, justifyContent: 'center' }}>
                 <Text style={{ fontSize: 12, color: 'white', fontWeight: '600' }}>Generate</Text>
               </TouchableOpacity>
@@ -3003,7 +3084,7 @@ service cloud.firestore {
             <View style={{ height: 1, backgroundColor: '#f0f0f0', marginVertical: 8 }} />
             <Text style={{ fontSize: 12, fontWeight: '600', color: '#888', marginBottom: 4, textTransform: 'uppercase', letterSpacing: 0.5 }}>Discount</Text>
             <View style={{ flexDirection: 'row', marginBottom: 12 }}>
-              <TextInput placeholder="0" keyboardType="numeric" value={String(newCoupon.discount)} onChangeText={text => setNewCoupon(prev => ({ ...prev, discount: text }))} style={{ flex: 1, borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, marginRight: 8, fontSize: 14, backgroundColor: '#fafafa' }} />
+              <TextInput placeholder="0" keyboardType="numeric" value={String(newCoupon.discount)} onChangeText={text => setNewCoupon(prev => ({ ...prev, discount: text }))} style={{ flex: 1, borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, marginRight: 8, fontSize: 14, backgroundColor: '#FFFFF0' }} />
               <View style={{ flexDirection: 'row', borderRadius: 10, overflow: 'hidden', borderWidth: 1, borderColor: '#e0e0e0' }}>
                 <TouchableOpacity onPress={() => setNewCoupon(prev => ({ ...prev, type: 'percentage' }))} style={{ paddingHorizontal: 16, paddingVertical: 10, backgroundColor: newCoupon.type === 'percentage' ? Theme.colors.primary : '#fafafa' }}>
                   <Text style={{ fontWeight: '600', fontSize: 14, color: newCoupon.type === 'percentage' ? 'white' : '#666' }}>%</Text>
@@ -3016,13 +3097,13 @@ service cloud.firestore {
             <View style={{ flexDirection: 'row', marginBottom: 12 }}>
               <View style={{ flex: 1, marginRight: 8 }}>
                 <Text style={{ fontSize: 12, color: Theme.colors.textLight, marginBottom: 4 }}>Max Uses</Text>
-                <TextInput placeholder="Unlimited" keyboardType="numeric" value={String(newCoupon.maxUsage)} onChangeText={text => setNewCoupon(prev => ({ ...prev, maxUsage: text }))} style={{ borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, fontSize: 14, backgroundColor: '#fafafa' }} />
+                <TextInput placeholder="Unlimited" keyboardType="numeric" value={String(newCoupon.maxUsage)} onChangeText={text => setNewCoupon(prev => ({ ...prev, maxUsage: text }))} style={{ borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, fontSize: 14, backgroundColor: '#FFFFF0' }} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={{ fontSize: 12, color: Theme.colors.textLight, marginBottom: 4 }}>Expires</Text>
                 <TouchableOpacity
                   onPress={() => setShowCouponExpiryPicker(true)}
-                  style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, minHeight: 42, backgroundColor: '#fafafa' }}
+                  style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, minHeight: 42, backgroundColor: '#FFFFF0' }}
                 >
                   <Text style={{ color: newCoupon.expirationDate ? '#333' : '#999', fontSize: 14 }}>
                     {newCoupon.expirationDate || 'Select expiration date'}
@@ -3050,7 +3131,7 @@ service cloud.firestore {
             </View>
             <View style={{ marginBottom: 12 }}>
               <Text style={{ fontSize: 12, color: Theme.colors.textLight, marginBottom: 4 }}>Min Order Amount (optional)</Text>
-              <TextInput placeholder="0" keyboardType="numeric" value={String(newCoupon.minOrderAmount)} onChangeText={text => setNewCoupon(prev => ({ ...prev, minOrderAmount: text }))} style={{ borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, fontSize: 14, backgroundColor: '#fafafa' }} />
+              <TextInput placeholder="0" keyboardType="numeric" value={String(newCoupon.minOrderAmount)} onChangeText={text => setNewCoupon(prev => ({ ...prev, minOrderAmount: text }))} style={{ borderWidth: 1, borderColor: '#e0e0e0', padding: 10, borderRadius: 10, fontSize: 14, backgroundColor: '#FFFFF0' }} />
             </View>
             <View style={{ height: 1, backgroundColor: '#f0f0f0', marginVertical: 8 }} />
             <Text style={{ fontSize: 12, fontWeight: '600', color: '#888', marginBottom: 8, textTransform: 'uppercase', letterSpacing: 0.5 }}>Apply To</Text>
@@ -3067,7 +3148,7 @@ service cloud.firestore {
               </TouchableOpacity>
             </View>
             {newCoupon.scope === 'specific' && (
-              <View style={{ maxHeight: 160, borderWidth: 1, borderColor: '#e0e0e0', borderRadius: 10, padding: 10, marginBottom: 12, backgroundColor: '#fafafa' }}>
+              <View style={{ maxHeight: 160, borderWidth: 1, borderColor: '#e0e0e0', borderRadius: 10, padding: 10, marginBottom: 12, backgroundColor: '#FFFFF0' }}>
                 {newCoupon.selectedServiceName ? (
                   <View style={{ backgroundColor: 'rgba(67,97,238,0.08)', padding: 8, borderRadius: 8, marginBottom: 8, flexDirection: 'row', alignItems: 'center' }}>
                     <Check size={14} color={Theme.colors.primary} />
@@ -3110,7 +3191,7 @@ service cloud.firestore {
     <Modal visible={showBulkNotificationModal} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowBulkNotificationModal(false)}>
       <SafeAreaView style={styles.modalContainer}>
         <View style={styles.modalHeader}>
-          <Text style={styles.modalTitle}>Send Bulk Notification</Text>
+          <Text style={styles.modalTitle}>Send Bulk Phone Push</Text>
           <TouchableOpacity onPress={() => setShowBulkNotificationModal(false)}><X size={24} color={Theme.colors.textDark} /></TouchableOpacity>
         </View>
         <ScrollView style={styles.modalContent}>
@@ -3118,7 +3199,7 @@ service cloud.firestore {
             <Text style={styles.userDetailLabel}>Target Group</Text>
             <View style={styles.targetGroupContainer}>
               <TouchableOpacity style={[styles.targetGroupButton, notificationMessage.targetGroup === 'all' && styles.activeTargetGroup]} onPress={() => setNotificationMessage(prev => ({ ...prev, targetGroup: 'all' }))}>
-                <Text style={[styles.targetGroupText, notificationMessage.targetGroup === 'all' && styles.activeTargetGroupText]}>All Users ({users.length})</Text>
+                <Text style={[styles.targetGroupText, notificationMessage.targetGroup === 'all' && styles.activeTargetGroupText]}>All Clients and Artists</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.targetGroupButton, notificationMessage.targetGroup === 'filtered' && styles.activeTargetGroup]} onPress={() => setNotificationMessage(prev => ({ ...prev, targetGroup: 'filtered' }))}>
                 <Text style={[styles.targetGroupText, notificationMessage.targetGroup === 'filtered' && styles.activeTargetGroupText]}>Filtered Users ({filteredUsers.length})</Text>
@@ -3138,10 +3219,17 @@ service cloud.firestore {
             <Text style={styles.userDetailLabel}>Notification Message</Text>
             <TextInput style={[styles.notificationInput, styles.messageInput]} placeholder="Enter your notification message..." value={notificationMessage.body} onChangeText={text => setNotificationMessage(prev => ({ ...prev, body: text }))} multiline numberOfLines={4} textAlignVertical="top" />
           </View>
+          <Text style={{ color: Theme.colors.textLight, fontSize: 12, marginHorizontal: 20, marginBottom: 12 }}>
+            This creates persistent in-app notification history and queues push delivery for registered devices.
+          </Text>
           <View style={styles.modalActions}>
-            <TouchableOpacity style={[styles.modalButton, styles.notificationButton]} onPress={handleSendBulkNotification}>
+            <TouchableOpacity
+              style={[styles.modalButton, styles.notificationButton]}
+              onPress={handleSendBulkNotification}
+              disabled={isSendingBulkNotification}
+            >
               <Bell size={16} color="white" />
-              <Text style={styles.modalButtonText}>Send Notification</Text>
+              <Text style={styles.modalButtonText}>{isSendingBulkNotification ? 'Queueing...' : 'Queue Announcement'}</Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
@@ -3186,7 +3274,7 @@ service cloud.firestore {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={["top", "left", "right"]}>
+    <View style={styles.container}>
       {renderTabContent()}
       {!hideTabBar && (
         <SafeAreaView edges={["bottom"]} style={{ backgroundColor: Theme.colors.background }}>
@@ -3198,7 +3286,7 @@ service cloud.firestore {
       {renderServiceModal()}
       {renderCreateCouponModal()}
       {renderBulkNotificationModal()}
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -3209,7 +3297,8 @@ const styles = StyleSheet.create({
   },
   tabContent: {
     flex: 1,
-    padding: Theme.spacing.lg,
+    paddingHorizontal: Theme.spacing.lg,
+    paddingTop: Theme.spacing.sm,
   },
   header: {
     marginBottom: Theme.spacing.xl,

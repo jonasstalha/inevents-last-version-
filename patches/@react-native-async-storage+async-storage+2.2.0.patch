@@ -1,0 +1,22 @@
+diff --git a/node_modules/@react-native-async-storage/async-storage/android/build.gradle b/node_modules/@react-native-async-storage/async-storage/android/build.gradle
+index 4560dc7..8d86213 100644
+--- a/node_modules/@react-native-async-storage/async-storage/android/build.gradle
++++ b/node_modules/@react-native-async-storage/async-storage/android/build.gradle
+@@ -88,10 +88,17 @@ android {
+             if (!isNewArchitectureEnabled) {
+                 srcDirs += 'src/oldarch/java'
+             }
++
+         }
+     }
+ }
+ 
++if (!useNextStorage) {
++    tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
++        enabled = false
++    }
++}
++
+ repositories {
+     maven {
+         // All of React Native (JS, Obj-C sources, Android binaries) is installed from npm

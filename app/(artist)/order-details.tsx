@@ -1,13 +1,13 @@
 import MapView, { Marker, PROVIDER_GOOGLE } from '@/src/components/common/NativeMap';
 import { createInvoiceForOrder } from '@/src/firebase/invoiceService';
-import { completeOrder, confirmOrder, getOrderById, rejectOrder, sendOrderUpdateNotification, warnClientCancellation } from '@/src/firebase/orderService';
+import { completeOrder, confirmOrder, getOrderById, rejectOrder, warnClientCancellation } from '@/src/firebase/orderService';
 import { Order } from '@/src/models/types';
 import { Image as CachedImage } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { getAuth } from 'firebase/auth';
 import { ArrowLeft } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const getStatusColor = (status: string): string => {
@@ -81,6 +81,10 @@ export default function OrderDetailsPage() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const insets = useSafeAreaInsets();
+  const topInset = Math.max(
+    insets.top,
+    Platform.OS === 'android' ? StatusBar.currentHeight ?? 0 : 0,
+  );
   const [order, setOrder] = useState<Order | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -93,7 +97,8 @@ export default function OrderDetailsPage() {
       loadOrder(orderId);
     } else {
       Alert.alert('Error', 'Missing order identifier');
-      router.back();
+      if (router.canGoBack()) router.back();
+      else router.replace('/(artist)/orders');
     }
   }, [params.orderId]);
 
@@ -101,16 +106,18 @@ export default function OrderDetailsPage() {
     try {
       setLoading(true);
       const fetched = await getOrderById(orderId);
-      if (!fetched) {
+      if (!fetched || fetched.artistId !== getAuth().currentUser?.uid) {
         Alert.alert('Order not found');
-        router.back();
+        if (router.canGoBack()) router.back();
+        else router.replace('/(artist)/orders');
         return;
       }
       setOrder(fetched);
     } catch (error) {
       console.error('Unable to load order', error);
       Alert.alert('Unable to load order details');
-      router.back();
+      if (router.canGoBack()) router.back();
+      else router.replace('/(artist)/orders');
     } finally {
       setLoading(false);
     }
@@ -129,15 +136,6 @@ export default function OrderDetailsPage() {
     try {
       if (action === 'confirm') {
         await confirmOrder(order.id);
-        await sendOrderUpdateNotification(
-          order.clientId,
-          currentUser.uid,
-          order.id,
-          order.type,
-          'confirmed',
-          'Order Confirmed',
-          `Your order for ${order.serviceTitle || order.gigTitle || order.ticketName || 'the service'} is confirmed.`,
-        );
         await createInvoiceForOrder(order);
       }
       if (action === 'reject') {
@@ -152,31 +150,12 @@ export default function OrderDetailsPage() {
           }
         }
 
-        await sendOrderUpdateNotification(
-          order.clientId,
-          currentUser.uid,
-          order.id,
-          order.type,
-          'rejected',
-          'Order Rejected',
-          `Your order for ${order.serviceTitle || order.gigTitle || order.ticketName || 'the service'} has been rejected.`,
-        );
-
         if (clientDeleted) {
           Alert.alert('Client Removed', 'This client account has been removed after 3 cancellation alerts.');
         }
       }
       if (action === 'complete') {
         await completeOrder(order.id);
-        await sendOrderUpdateNotification(
-          order.clientId,
-          currentUser.uid,
-          order.id,
-          order.type,
-          'completed',
-          'Order Completed',
-          `Your order for ${order.serviceTitle || order.gigTitle || order.ticketName || 'the service'} is completed.`,
-        );
         await createInvoiceForOrder(order);
       }
       loadOrder(order.id);
@@ -218,8 +197,8 @@ export default function OrderDetailsPage() {
 
   if (loading) {
     return (
-      <SafeAreaView edges={['top']} style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#4f46e5" />
+      <SafeAreaView edges={['bottom']} style={[styles.loadingContainer, { paddingTop: topInset }]}>
+        <ActivityIndicator size="large" color="#4C4EC7" />
         <Text style={styles.loadingText}>Loading order details...</Text>
       </SafeAreaView>
     );
@@ -227,7 +206,7 @@ export default function OrderDetailsPage() {
 
   if (!order) {
     return (
-      <SafeAreaView edges={['top']} style={styles.emptyContainer}>
+      <SafeAreaView edges={['bottom']} style={[styles.emptyContainer, { paddingTop: topInset }]}>
         <Text style={styles.emptyText}>Order details were not found.</Text>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
           <Text style={styles.backButtonText}>Go back</Text>
@@ -237,10 +216,10 @@ export default function OrderDetailsPage() {
   }
 
   return (
-    <SafeAreaView edges={['top']} style={styles.screen}>
-      <View style={styles.header}>
+    <SafeAreaView edges={['bottom']} style={styles.screen}>
+      <View style={[styles.header, { paddingTop: topInset + 8 }]}>
         <TouchableOpacity style={styles.backButton} onPress={() => router.back()}>
-          <ArrowLeft size={24} color="#111827" />
+          <ArrowLeft size={24} color="#042C57" />
         </TouchableOpacity>
         <Text style={styles.title}>Order Details</Text>
         <View style={{ width: 24 }} />
@@ -408,6 +387,7 @@ export default function OrderDetailsPage() {
             <MapView
               provider={PROVIDER_GOOGLE}
               style={styles.map}
+              onMapReady={() => console.info('[native-diag] artist-order-details:map-ready')}
               initialRegion={{
                 latitude: orderLocation.latitude,
                 longitude: orderLocation.longitude,
@@ -469,16 +449,15 @@ export default function OrderDetailsPage() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#f8fafc',
+    backgroundColor: '#FFFFF0',
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
     paddingHorizontal: 16,
     paddingBottom: 12,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderBottomWidth: 1,
     borderBottomColor: '#e5e7eb',
   },
@@ -488,7 +467,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 20,
     fontWeight: '700',
-    color: '#111827',
+    color: '#042C57',
   },
   content: {
     flex: 1,
@@ -496,7 +475,7 @@ const styles = StyleSheet.create({
   },
   section: {
     marginBottom: 18,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     padding: 16,
     shadowColor: '#000',
@@ -524,7 +503,7 @@ const styles = StyleSheet.create({
   amount: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#111827',
+    color: '#042C57',
   },
   sectionTitle: {
     fontSize: 15,
@@ -533,7 +512,7 @@ const styles = StyleSheet.create({
   },
   fieldLabel: {
     fontSize: 13,
-    color: '#374151',
+    color: '#042C57',
     marginBottom: 4,
     fontWeight: '600',
   },
@@ -548,7 +527,7 @@ const styles = StyleSheet.create({
   },
   primaryButton: {
     flex: 1,
-    backgroundColor: '#4338ca',
+    backgroundColor: '#4C4EC7',
     paddingVertical: 14,
     borderRadius: 14,
     alignItems: 'center',
@@ -589,7 +568,7 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   backButtonText: {
-    color: '#4338ca',
+    color: '#4C4EC7',
     fontWeight: '700',
   },
   statusRow: {
@@ -629,7 +608,7 @@ const styles = StyleSheet.create({
   priceAmount: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#4338ca',
+    color: '#4C4EC7',
   },
   priceText: {
     fontSize: 14,
@@ -643,7 +622,7 @@ const styles = StyleSheet.create({
   },
   mapSection: {
     marginBottom: 18,
-    backgroundColor: '#ffffff',
+    backgroundColor: '#FFFFF0',
     borderRadius: 16,
     padding: 16,
     shadowColor: '#000',
