@@ -28,9 +28,9 @@ const contacts = [
   {
     title: 'Email Support',
     description: 'Send us your questions',
-    value: 'support@inevent.ma',
+    value: 'contact@inevent.ma',
     icon: 'mail',
-    url: 'mailto:support@inevent.ma',
+    url: 'mailto:contact@inevent.ma',
   },
 ];
 

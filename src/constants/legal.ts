@@ -60,7 +60,7 @@ export const privacyPolicySections: LegalSection[] = [
   },
   {
     title: '13. Contact Us',
-    content: 'For privacy-related questions, requests, or concerns, please contact:\n\ninEvent – Alphabet Corporation\n📧 Email: support@inevent.ma\n🌐 Website: www.inevent.ma',
+    content: 'For privacy-related questions, requests, or concerns, please contact:\n\ninEvent – Alphabet Corporation\n📧 Email: contact@inevent.ma\n🌐 Website: www.inevent.ma',
   },
   {
     title: '14. Language',
@@ -139,6 +139,6 @@ export const termsOfServiceSections: LegalSection[] = [
   },
   {
     title: 'Contact Us',
-    content: 'For questions about these Terms, please contact:\n\n📧 Email: support@inevent.ma\n🌐 Website: www.inevent.ma',
+    content: 'For questions about these Terms, please contact:\n\n📧 Email: contact@inevent.ma\n🌐 Website: www.inevent.ma',
   },
 ];
