@@ -136,7 +136,6 @@ export default function OrderDetailsPage() {
     try {
       if (action === 'confirm') {
         await confirmOrder(order.id);
-        await createInvoiceForOrder(order);
       }
       if (action === 'reject') {
         await rejectOrder(order.id);
@@ -156,7 +155,14 @@ export default function OrderDetailsPage() {
       }
       if (action === 'complete') {
         await completeOrder(order.id);
-        await createInvoiceForOrder(order);
+        try {
+          await createInvoiceForOrder(order);
+        } catch (invoiceError) {
+          console.error('Order completed, but invoice generation failed:', invoiceError);
+          await loadOrder(order.id);
+          Alert.alert('Order completed', 'The invoice could not be generated. Please try again.');
+          return;
+        }
       }
       loadOrder(order.id);
       const successMessage = action === 'reject' && order.clientId

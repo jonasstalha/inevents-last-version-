@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const sharp = require('sharp');
+const { FieldPath } = require('firebase-admin/firestore');
 
 const DEFAULT_BATCH_SIZE = 10;
 const MAX_BATCH_SIZE = 25;
@@ -81,7 +82,7 @@ const createLegacyServiceThumbnailMigration = (functions, admin) => {
 
     const bucket = admin.storage().bucket();
     let servicesQuery = firestore.collectionGroup('services')
-      .orderBy(admin.firestore.FieldPath.documentId())
+      .orderBy(FieldPath.documentId())
       .limit(limit);
     if (data.cursor) {
       const cursorSnapshot = await firestore.doc(data.cursor).get();

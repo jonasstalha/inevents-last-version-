@@ -13,6 +13,9 @@ import {
   initializeAuth,
   type Auth,
 } from 'firebase/auth';
+import { connectAuthEmulator } from 'firebase/auth';
+import { connectFirestoreEmulator } from 'firebase/firestore';
+import { connectFunctionsEmulator, getFunctions } from 'firebase/functions';
 // The React Native entry exposes this export, but the shared type declaration does not.
 // @ts-expect-error React Native-only Firebase Auth export
 import { getReactNativePersistence } from 'firebase/auth';
@@ -35,17 +38,51 @@ const hasExistingApp = getApps().length > 0;
 // Initialize app once
 const app = hasExistingApp ? getApp() : initializeApp(firebaseConfig);
 
-const auth: Auth = Platform.OS === 'web'
-  ? getAuth(app)
-  : initializeAuth(app, {
+const initializeFirebaseAuth = (): Auth => {
+  if (Platform.OS === 'web') return getAuth(app);
+  try {
+    return initializeAuth(app, {
       persistence: getReactNativePersistence(ReactNativeAsyncStorage),
     });
+  } catch (error) {
+    if (
+      typeof error === 'object' &&
+      error !== null &&
+      'code' in error &&
+      error.code === 'auth/already-initialized'
+    ) {
+      return getAuth(app);
+    }
+    throw error;
+  }
+};
+
+const auth = initializeFirebaseAuth();
 
 // Initialize Firestore & Storage
 const db = initializeFirestore(app, {
   experimentalAutoDetectLongPolling: true,
 });
 const storage = getStorage(app);
+
+const useLocalEmulators =
+  __DEV__ &&
+  process.env.EXPO_PUBLIC_USE_EMULATORS === 'true';
+
+if (useLocalEmulators) {
+  const emulatorHost =
+    process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_HOST ||
+    (Platform.OS === 'android' ? '10.0.2.2' : '127.0.0.1');
+
+  connectAuthEmulator(auth, `http://${emulatorHost}:9099`, {
+    disableWarnings: true,
+  });
+  connectFirestoreEmulator(db, emulatorHost, 8080);
+  connectFunctionsEmulator(getFunctions(app), emulatorHost, 5001);
+  console.info('[firebase] Local emulator suite enabled', {
+    emulatorHost,
+  });
+}
 
 export { app, auth, db, storage };
 

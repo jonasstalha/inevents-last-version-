@@ -15,7 +15,7 @@ const { width, height } = Dimensions.get('window');
 
 export default function WelcomeScreen() {
   const router = useRouter();
-  const { user, loading } = useAuth();
+  const { user, loading, profileStatus } = useAuth();
   const [hasShownWelcome, setHasShownWelcome] = useState(false);
 
   // Animation refs
@@ -30,7 +30,14 @@ export default function WelcomeScreen() {
   }, [hasShownWelcome, loading]);
 
   useEffect(() => {
-    if (loading || !hasShownWelcome) return;
+    if (loading || profileStatus === 'loading') return;
+
+    if (profileStatus === 'missing' || profileStatus === 'error') {
+      router.replace('/auth');
+      return;
+    }
+
+    if (!hasShownWelcome) return;
 
     if (!user) {
       router.replace('/(client)/(tabs)/home');
@@ -53,7 +60,7 @@ export default function WelcomeScreen() {
     }
 
     router.replace('/auth');
-  }, [hasShownWelcome, loading, router, user]);
+  }, [hasShownWelcome, loading, profileStatus, router, user]);
 
   useEffect(() => {
     if (loading) return;

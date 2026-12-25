@@ -1,6 +1,17 @@
 const { algoliasearch } = require('algoliasearch');
+const { Buffer } = require('node:buffer');
+const { FieldPath } = require('firebase-admin/firestore');
 const { getArtistRating, getServiceRating, getStoredRating } = require('./marketplaceRatings');
 const { getLocationFields, normalizeText } = require('./marketplaceAddress');
+
+const isMarketplaceServiceVisible = (service = {}) => {
+  const status = String(service.status || 'active').trim().toLowerCase();
+  const visibility = String(service.visibility || 'public').trim().toLowerCase();
+  return ['active', 'approved', 'published'].includes(status)
+    && visibility === 'public'
+    && service.isActive !== false
+    && service.isPublished !== false;
+};
 
 const timestampToMillis = (value) => {
   if (typeof value?.toMillis === 'function') return value.toMillis();
@@ -57,6 +68,7 @@ const buildServiceRecord = async (serviceDoc, artistData) => {
     objectID: `service:${userId}:${serviceDoc.id}`,
     recordKey: `service:${userId}:${serviceDoc.id}`,
     type: 'service',
+    isPublic: isMarketplaceServiceVisible(service),
     id: serviceDoc.id,
     userId,
     title: String(service.title || service.name || 'Service'),
@@ -138,6 +150,7 @@ const encodeFilterValue = (value) => `"${String(value).replace(/\\/g, '\\\\').re
 const buildFilters = (kind, filters = {}, exclusions = {}) => {
   const clauses = [`type:${kind === 'services' ? 'service' : 'artist'}`];
   if (kind === 'services') {
+    clauses.push('isPublic:true');
     if (filters.serviceId) clauses.push(`id:${encodeFilterValue(filters.serviceId)}`);
     if (filters.category) clauses.push(`categoryKey:${encodeFilterValue(normalizeText(filters.category))}`);
     if (filters.region) {
@@ -168,7 +181,7 @@ const configureIndex = (config, indexName, kind) => config.client.setSettings({
       ? ['unordered(title)', 'unordered(description)', 'unordered(category)', 'unordered(providerName)', 'unordered(city)', 'unordered(region)']
       : ['unordered(name)', 'unordered(bio)', 'unordered(categories)', 'unordered(specialization)', 'unordered(city)', 'unordered(region)'],
     attributesForFaceting: kind === 'services'
-      ? ['filterOnly(type)', 'filterOnly(recordKey)', 'filterOnly(id)', 'filterOnly(categoryKey)', 'filterOnly(cityKey)', 'filterOnly(regionKey)']
+      ? ['filterOnly(type)', 'filterOnly(isPublic)', 'filterOnly(recordKey)', 'filterOnly(id)', 'filterOnly(categoryKey)', 'filterOnly(cityKey)', 'filterOnly(regionKey)']
       : ['filterOnly(type)', 'filterOnly(categoryKeys)', 'filterOnly(city)', 'filterOnly(region)'],
     customRanking: ['desc(createdAtTimestamp)'],
       paginationLimitedTo: 10000,
@@ -185,9 +198,14 @@ const deleteRecord = (config, indexName, objectID) => config.client.deleteObject
   objectIDs: [objectID],
 });
 
-const makeMarketplaceSearch = (functions, admin) => {
+const makeMarketplaceSearch = (functions, admin, dependencies = {}) => {
   const instanceInitializedAt = Date.now();
   let invocationCount = 0;
+  let marketplaceConfig;
+  const getMarketplaceConfig = dependencies.getMarketplaceConfig || (() => {
+    if (!marketplaceConfig) marketplaceConfig = requireAlgoliaConfig();
+    return marketplaceConfig;
+  });
   const withAlgoliaSecret = functions.runWith({ secrets: ['ALGOLIA_ADMIN_API_KEY'] });
   const syncArtistRecord = async (config, userId) => {
     const firestore = admin.firestore();
@@ -214,10 +232,10 @@ const makeMarketplaceSearch = (functions, admin) => {
     );
   };
 
-  const searchMarketplace = withAlgoliaSecret.https.onCall(async (data = {}) => {
+  const searchMarketplace = withAlgoliaSecret.https.onCall(async (data = {}, context = {}) => {
     const startedAt = Date.now();
     const invocationNumber = ++invocationCount;
-    const config = requireAlgoliaConfig();
+    const config = getMarketplaceConfig();
     const kind = data.kind === 'artists' ? 'artists' : 'services';
     const indexName = kind === 'artists' ? config.artistsIndex : config.servicesIndex;
     const hitsPerPage = Math.max(1, Math.min(20, Math.floor(Number(data.pageSize) || 20)));
@@ -230,6 +248,7 @@ const makeMarketplaceSearch = (functions, admin) => {
     const searchPage = data.cursor?.mode === 'search'
       ? Math.max(0, Math.floor(Number(data.cursor.value) || 0))
       : 0;
+    const algoliaStartedAt = Date.now();
     const response = isBrowseRequest
       ? await config.searchClient.browse({
         indexName,
@@ -254,6 +273,7 @@ const makeMarketplaceSearch = (functions, admin) => {
           attributesToRetrieve,
         },
       });
+    const algoliaDurationMs = Date.now() - algoliaStartedAt;
     const nextCursor = isBrowseRequest
       ? (response.cursor ? { mode: 'browse', value: response.cursor } : null)
       : (searchPage + 1 < (response.nbPages || 0)
@@ -272,6 +292,12 @@ const makeMarketplaceSearch = (functions, admin) => {
       pageSize: hitsPerPage,
       resultCount: result.results.length,
       durationMs: Date.now() - startedAt,
+      algoliaDurationMs,
+      authContextPresent: Boolean(context.auth?.uid),
+      appliedFilters: data.filters || {},
+      cursorMode: data.cursor?.mode || 'first-page',
+      cursorValue: data.cursor?.value || null,
+      queryLength: query.length,
       serializedResponseBytes: Buffer.byteLength(JSON.stringify(result), 'utf8'),
       firstInvocationOnInstance: invocationNumber === 1,
       instanceAgeMs: startedAt - instanceInitializedAt,
@@ -282,11 +308,11 @@ const makeMarketplaceSearch = (functions, admin) => {
   const syncService = withAlgoliaSecret.firestore
     .document('users/{userId}/services/{serviceId}')
     .onWrite(async (change, context) => {
-      const config = requireAlgoliaConfig();
+      const config = getMarketplaceConfig();
       const objectID = `service:${context.params.userId}:${context.params.serviceId}`;
       const serviceRef = admin.firestore().doc(`users/${context.params.userId}/services/${context.params.serviceId}`);
       const latestService = await serviceRef.get();
-      if (!latestService.exists) {
+      if (!latestService.exists || !isMarketplaceServiceVisible(latestService.data() || {})) {
         await deleteRecord(config, config.servicesIndex, objectID);
         await syncArtistRecord(config, context.params.userId);
         return;
@@ -300,10 +326,25 @@ const makeMarketplaceSearch = (functions, admin) => {
   const syncServiceRating = withAlgoliaSecret.firestore
     .document('users/{userId}/services/{serviceId}/comments/{commentId}')
     .onWrite(async (_change, context) => {
-      const config = requireAlgoliaConfig();
+      const config = getMarketplaceConfig();
       const serviceRef = admin.firestore().doc(`users/${context.params.userId}/services/${context.params.serviceId}`);
       const serviceSnap = await serviceRef.get();
-      if (!serviceSnap.exists) return;
+      if (!serviceSnap.exists) {
+        await deleteRecord(
+          config,
+          config.servicesIndex,
+          `service:${context.params.userId}:${context.params.serviceId}`,
+        );
+        return;
+      }
+      if (!isMarketplaceServiceVisible(serviceSnap.data() || {})) {
+        await deleteRecord(
+          config,
+          config.servicesIndex,
+          `service:${context.params.userId}:${context.params.serviceId}`,
+        );
+        return;
+      }
       const artistSnap = await admin.firestore().doc(`users/${context.params.userId}`).get();
       const record = await buildServiceRecord(serviceSnap, artistSnap.exists ? artistSnap.data() : {});
       await upsertRecord(config, config.servicesIndex, record);
@@ -313,7 +354,7 @@ const makeMarketplaceSearch = (functions, admin) => {
   const syncArtist = withAlgoliaSecret.firestore
     .document('users/{userId}')
     .onWrite(async (change, context) => {
-      const config = requireAlgoliaConfig();
+      const config = getMarketplaceConfig();
       const userId = context.params.userId;
       const objectID = `artist:${userId}`;
       const firestore = admin.firestore();
@@ -351,13 +392,21 @@ const makeMarketplaceSearch = (functions, admin) => {
       const servicesRef = firestore.collection('users').doc(userId).collection('services');
       let cursor = null;
       while (true) {
-        let serviceQuery = servicesRef.orderBy(admin.firestore.FieldPath.documentId()).limit(50);
+        let serviceQuery = servicesRef.orderBy(FieldPath.documentId()).limit(50);
         if (cursor) serviceQuery = serviceQuery.startAfter(cursor);
         const snapshot = await serviceQuery.get();
         if (snapshot.empty) break;
         await Promise.all(snapshot.docs.map(async (serviceDoc) => {
-          const record = await buildServiceRecord(serviceDoc, after);
-          await upsertRecord(config, config.servicesIndex, record);
+          if (isMarketplaceServiceVisible(serviceDoc.data() || {})) {
+            const record = await buildServiceRecord(serviceDoc, after);
+            await upsertRecord(config, config.servicesIndex, record);
+          } else {
+            await deleteRecord(
+              config,
+              config.servicesIndex,
+              `service:${userId}:${serviceDoc.id}`,
+            );
+          }
         }));
         cursor = snapshot.docs[snapshot.docs.length - 1];
         if (snapshot.size < 50) break;
@@ -374,7 +423,7 @@ const makeMarketplaceSearch = (functions, admin) => {
       throw new functions.https.HttpsError('permission-denied', 'Only administrators can rebuild marketplace indexes.');
     }
 
-    const config = requireAlgoliaConfig();
+    const config = getMarketplaceConfig();
     const currentCursor = data.cursor || null;
     const pageSize = 8;
 
@@ -403,7 +452,7 @@ const makeMarketplaceSearch = (functions, admin) => {
 
       while (records.length < pageSize && !servicesFinished) {
         let userQuery = firestore.collection('users')
-          .orderBy(admin.firestore.FieldPath.documentId())
+          .orderBy(FieldPath.documentId())
           .limit(50);
         if (userCursor) userQuery = userQuery.startAfter(userCursor);
         const userSnapshot = await userQuery.get();
@@ -418,7 +467,7 @@ const makeMarketplaceSearch = (functions, admin) => {
             const shouldResumeUser = userCursor && userDoc.id === userCursor;
             const servicesRef = userDoc.ref.collection('services');
             let serviceQuery = servicesRef
-              .orderBy(admin.firestore.FieldPath.documentId())
+              .orderBy(FieldPath.documentId())
               .limit(remaining);
             if (shouldResumeUser && serviceCursor) {
               serviceQuery = serviceQuery.startAfter(serviceCursor);
@@ -426,10 +475,12 @@ const makeMarketplaceSearch = (functions, admin) => {
             const servicesSnapshot = await serviceQuery.get();
             const profileData = userDoc.data();
             for (const serviceDoc of servicesSnapshot.docs) {
-              records.push(await buildServiceRecord(serviceDoc, profileData));
+              if (isMarketplaceServiceVisible(serviceDoc.data() || {})) {
+                records.push(await buildServiceRecord(serviceDoc, profileData));
+              }
             }
 
-            if (records.length === pageSize && servicesSnapshot.docs.length > 0) {
+            if (servicesSnapshot.docs.length === remaining && servicesSnapshot.docs.length > 0) {
               const lastService = servicesSnapshot.docs[servicesSnapshot.docs.length - 1];
               nextCursor = {
                 initialized: true,
@@ -480,7 +531,7 @@ const makeMarketplaceSearch = (functions, admin) => {
     }
 
     let userQuery = firestore.collection('users')
-      .orderBy(admin.firestore.FieldPath.documentId())
+      .orderBy(FieldPath.documentId())
       .limit(50);
     if (currentCursor?.userId) userQuery = userQuery.startAfter(currentCursor.userId);
     const userSnapshot = await userQuery.get();
@@ -534,3 +585,5 @@ const makeMarketplaceSearch = (functions, admin) => {
 };
 
 module.exports = makeMarketplaceSearch;
+module.exports.buildFilters = buildFilters;
+module.exports.isMarketplaceServiceVisible = isMarketplaceServiceVisible;

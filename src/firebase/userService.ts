@@ -1,26 +1,47 @@
 // src/firebase/userService.ts
 import { doc, getDoc, getFirestore, setDoc } from 'firebase/firestore';
-import '../firebase/firebaseConfig';
+import { auth } from './firebaseConfig';
+import { createLegalConsentRecord, type LegalConsentSelection } from './legalConsent';
+import { omitUndefinedValues } from './firestoreData';
 
 export const createUserProfile = async (
   uid: string,
   email: string,
   phone: string,
-  role: string
+  role: 'client' | 'artist',
+  legalConsent: LegalConsentSelection,
+  artistDetails?: {
+    storeName?: string;
+    storeBio?: string;
+    city?: string;
+    categories?: string[];
+  },
 ) => {
+  if (!uid || auth.currentUser?.uid !== uid) {
+    throw new Error('The authenticated account does not match the profile ID.');
+  }
+
   const db = getFirestore();
   const userRef = doc(db, 'users', uid);
-  await setDoc(userRef, {
-    email,
-    phone,
+  const userData = omitUndefinedValues({
+    uid,
+    email: email || '',
+    phoneNumber: phone || '',
     role,
     createdAt: new Date().toISOString(),
+    legalConsent: createLegalConsentRecord(legalConsent),
+    ...(role === 'artist'
+      ? {
+          storeName: artistDetails?.storeName?.trim() || '',
+          ...(artistDetails?.storeBio?.trim() ? { storeBio: artistDetails.storeBio.trim() } : {}),
+          city: artistDetails?.city?.trim() || '',
+          categories: Array.isArray(artistDetails?.categories)
+            ? artistDetails.categories.filter((category) => typeof category === 'string' && category.trim())
+            : [],
+        }
+      : {}),
   });
-  // Create placeholder docs in 'services' and 'tickets' subcollections
-  const servicesRef = doc(db, 'users', uid, 'services', 'placeholder');
-  const ticketsRef = doc(db, 'users', uid, 'tickets', 'placeholder');
-  await setDoc(servicesRef, { createdAt: new Date().toISOString(), placeholder: true });
-  await setDoc(ticketsRef, { createdAt: new Date().toISOString(), placeholder: true });
+  await setDoc(userRef, userData);
 };
 
 export const getUserRole = async (uid: string) => {

@@ -21,12 +21,16 @@ import { ProfileEditModal } from '@/src/components/profile/ProfileEditModal';
 import { Theme } from '@/src/constants/theme';
 import { useAuth } from '@/src/context/AuthContext';
 import {
+    collection,
     db,
     doc,
     onSnapshot,
+    query,
+    where,
 } from '@/src/firebase/firebaseConfig';
 import { updateProfileWithImage } from '@/src/firebase/profileService';
 import {
+  calculateConfirmedOrderStatistics,
   loadStoredStatistics,
   recalculateUserStatistics,
   UserStats,
@@ -73,18 +77,31 @@ export default function ProfileScreen() {
           const d = snap.data();
           setStats((prev) => ({
             ...prev,
-            orders: d.orders ?? prev.orders,
             tickets: d.tickets ?? prev.tickets,
-            points: d.points ?? prev.points,
-            totalSpent: d.totalSpent ?? prev.totalSpent,
           }));
         }
       },
       (err: any) => console.log('userStatistics listener not accessible:', err.message),
     );
 
+    const clientOrdersQuery = query(
+      collection(db, 'orders'),
+      where('clientId', '==', user.uid),
+    );
+    const ordersUnsub = onSnapshot(
+      clientOrdersQuery,
+      (snapshot) => {
+        const orderStats = calculateConfirmedOrderStatistics(
+          snapshot.docs.map((orderDoc) => orderDoc.data()),
+        );
+        setStats((prev) => ({ ...prev, ...orderStats }));
+      },
+      (err: any) => console.error('Failed to sync profile order statistics:', err),
+    );
+
     return () => {
       statsUnsub();
+      ordersUnsub();
     };
   }, [user?.uid]);
 
@@ -123,12 +140,12 @@ export default function ProfileScreen() {
       .then(async (stored) => {
         if (!active) return;
         if (stored) {
-          setStats(stored);
+          setStats((prev) => ({ ...prev, tickets: stored.tickets }));
           return;
         }
 
         const calculated = await recalculateUserStatistics(user.uid);
-        if (active) setStats(calculated);
+        if (active) setStats((prev) => ({ ...prev, tickets: calculated.tickets }));
       })
       .catch((error) => {
         console.error('Error loading profile statistics:', error);

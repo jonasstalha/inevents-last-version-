@@ -1,6 +1,5 @@
 import { privacyPolicySections, termsOfServiceSections } from "@/src/constants/legal";
-import { createLegalConsentRecord } from "@/src/firebase/legalConsent";
-import { useAuth } from "@/src/context/AuthContext";
+import { useAuth, UserProfileMissingError } from "@/src/context/AuthContext";
 import { auth, db } from "@/src/firebase/firebaseConfig";
 import { getAuthErrorMessage, getPasswordResetErrorMessage } from "@/src/utils/authErrors";
 import { FontAwesome5, Ionicons } from "@expo/vector-icons";
@@ -8,7 +7,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Google from "expo-auth-session/providers/google";
 import { useRouter } from "expo-router";
 import { GoogleAuthProvider, signInWithCredential } from "firebase/auth";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { useEffect, useState } from "react";
 import {
     ActivityIndicator,
@@ -190,7 +189,7 @@ const RoleCard = ({
 // Category Tag Component (deprecated - now using inline chips)
 
 export default function AuthScreen() {
-  const { login, register, resetPassword } = useAuth();
+  const { login, register, completeProfile, logout, profileStatus, resetPassword } = useAuth();
   const router = useRouter();
 
   const navigateAfterAuth = async (fallbackRoute: string) => {
@@ -244,6 +243,7 @@ export default function AuthScreen() {
   const [city, setCity] = useState("");
   const [userRole, setUserRole] = useState<"client" | "artist">("client");
   const [loading, setLoading] = useState(false);
+  const [recoveryRoleSelected, setRecoveryRoleSelected] = useState(false);
 
   // Google Sign-In states
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -284,6 +284,8 @@ export default function AuthScreen() {
 
   const [authError, setAuthError] = useState("");
   const [showCityModal, setShowCityModal] = useState(false);
+  const profileRecoveryMode = profileStatus === "missing";
+  const isCompletingProfile = profileRecoveryMode || !isLogin;
 
   // Available categories for artists - matching search page filters
   const availableCategories = [
@@ -520,32 +522,23 @@ export default function AuthScreen() {
     },
   ) => {
     try {
-      const userDocRef = doc(db, "users", uid);
-      const legalConsent = createLegalConsentRecord({
-        termsOfServiceAccepted: termsAccepted,
-        privacyPolicyAccepted,
-      });
-
-      const userData = {
-        uid,
-        email,
-        name,
+      const firebaseUser = auth.currentUser;
+      if (!firebaseUser || firebaseUser.uid !== uid) {
+        throw new Error("The authenticated account does not match the profile ID.");
+      }
+      await completeProfile({
+        email: email || firebaseUser.email || "",
+        name: name || firebaseUser.displayName || "",
         phoneNumber: "",
         isPhoneVerified: false,
         role,
-        createdAt: new Date().toISOString(),
-        authProvider: "google",
-        legalConsent,
-        ...(role === "artist" && artistDetails
-          ? {
-              storeName: artistDetails.storeName,
-              city: artistDetails.city,
-              categories: artistDetails.categories,
-            }
-          : {}),
-      };
+        legalConsent: {
+          termsOfServiceAccepted: termsAccepted,
+          privacyPolicyAccepted,
+        },
+        artistDetails,
+      });
 
-      await setDoc(userDocRef, userData);
       console.log("✅ User created in Firestore:", uid);
     } catch (error) {
       console.error("Error creating user in Firestore:", error);
@@ -577,7 +570,7 @@ export default function AuthScreen() {
 
       // Create user in Firestore with Google data
       await createGoogleUserInFirestore(
-        googleUserData.firebaseUid || googleUserData.email,
+        googleUserData.firebaseUid,
         googleUserData.email,
         googleUserData.name,
         userRole,
@@ -634,7 +627,7 @@ export default function AuthScreen() {
 
       // Create artist user in Firestore with Google data
       await createGoogleUserInFirestore(
-        googleUserData.firebaseUid || googleUserData.email,
+        googleUserData.firebaseUid,
         googleUserData.email,
         googleUserData.name,
         "artist",
@@ -668,6 +661,59 @@ export default function AuthScreen() {
   // Main Authentication Handler
   const handleAuthentication = async () => {
     try {
+      if (profileRecoveryMode) {
+        if (!name.trim()) {
+          Alert.alert("Validation Error", "Please enter your full name");
+          return;
+        }
+        if (!validatePhoneNumber(phoneNumber)) return;
+        if (!recoveryRoleSelected) {
+          Alert.alert("Choose a profile type", "Select whether you want to book or offer services.");
+          return;
+        }
+        if (!termsAccepted || !privacyPolicyAccepted) {
+          setLegalModalType(!termsAccepted ? "terms" : "privacy");
+          Alert.alert(
+            "Terms & Privacy Policy required",
+            "You must accept both the Terms of Service and Privacy Policy to complete your profile.",
+          );
+          return;
+        }
+        if (userRole === "artist" && !isArtistFormValid()) {
+          Alert.alert(
+            "Validation Error",
+            "Please fill in your store name, city, and at least one category",
+          );
+          return;
+        }
+
+        setLoading(true);
+        const profile = await completeProfile({
+          name,
+          phoneNumber,
+          isPhoneVerified: false,
+          role: userRole,
+          legalConsent: {
+            termsOfServiceAccepted: termsAccepted,
+            privacyPolicyAccepted,
+          },
+          artistDetails:
+            userRole === "artist"
+              ? { storeName, city, categories }
+              : undefined,
+        });
+        setLoading(false);
+
+        if (!profile.isEmailVerified) {
+          router.replace("/email-verification");
+        } else if (profile.role === "artist") {
+          await navigateAfterAuth("/(artist)");
+        } else {
+          await navigateAfterAuth("/(client)/(tabs)/home");
+        }
+        return;
+      }
+
       // Validate form inputs
       const isEmailValid = validateEmail(email);
       const isPasswordValid = validatePassword(password);
@@ -769,8 +815,38 @@ export default function AuthScreen() {
     } catch (error: any) {
       setLoading(false);
       console.error("Authentication error:", error);
+      if (error instanceof UserProfileMissingError) {
+        setRecoveryRoleSelected(false);
+        setUserRole("client");
+        setName("");
+        setPhoneNumber("");
+        setStoreName("");
+        setCity("");
+        setCategories([]);
+        setTermsAccepted(false);
+        setPrivacyPolicyAccepted(false);
+        setAuthError("");
+        return;
+      }
       const errorMessage = getFriendlyAuthErrorMessage(error);
       setAuthError(errorMessage);
+    }
+  };
+
+  const leaveProfileRecovery = async () => {
+    try {
+      await logout();
+      setRecoveryRoleSelected(false);
+      setIsLogin(true);
+      setPassword("");
+      setName("");
+      setPhoneNumber("");
+      setStoreName("");
+      setCity("");
+      setCategories([]);
+      setAuthError("");
+    } catch (error) {
+      setAuthError(getFriendlyAuthErrorMessage(error));
     }
   };
 
@@ -785,6 +861,7 @@ export default function AuthScreen() {
 
   // Toggle Auth Mode
   const toggleAuthMode = () => {
+    if (profileRecoveryMode) return;
     setIsLogin(!isLogin);
     setTermsAccepted(false);
     setPrivacyPolicyAccepted(false);
@@ -799,7 +876,7 @@ export default function AuthScreen() {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
+      <StatusBar barStyle="dark-content" />
 
       {/* Decorative circle — top right accent */}
       <View style={styles.decorCircle} />
@@ -813,11 +890,13 @@ export default function AuthScreen() {
         >
           <Ionicons name="arrow-back" size={22} color="#042C57" />
         </TouchableOpacity>
-        <TouchableOpacity onPress={toggleAuthMode} activeOpacity={0.7}>
-          <Text style={styles.navToggleText}>
-            {isLogin ? "Register" : "Sign In"}
-          </Text>
-        </TouchableOpacity>
+        {!profileRecoveryMode && (
+          <TouchableOpacity onPress={toggleAuthMode} activeOpacity={0.7}>
+            <Text style={styles.navToggleText}>
+              {isLogin ? "Register" : "Sign In"}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
@@ -832,12 +911,18 @@ export default function AuthScreen() {
           {/* Page Header */}
           <View style={styles.header}>
             <Text style={styles.title}>
-              {isLogin ? "Welcome Back" : "Create Your Account"}
+              {profileRecoveryMode
+                ? "Complete Your Profile"
+                : isLogin
+                  ? "Welcome Back"
+                  : "Create Your Account"}
             </Text>
             <Text style={styles.subtitle}>
-              {isLogin
-                ? "Sign in to access amazing events and opportunities"
-                : "Join our community of creators and event seekers"}
+              {profileRecoveryMode
+                ? "Your sign-in is valid, but your profile needs to be completed before you can continue."
+                : isLogin
+                  ? "Sign in to access amazing events and opportunities"
+                  : "Join our community of creators and event seekers"}
             </Text>
           </View>
 
@@ -850,7 +935,15 @@ export default function AuthScreen() {
 
           {/* Form */}
           <View style={styles.formContainer}>
-            {!isLogin && (
+            {profileRecoveryMode && (
+              <View style={styles.inputContainer}>
+                <Text style={styles.inputLabel}>
+                  Signed in as {auth.currentUser?.email || email}
+                </Text>
+              </View>
+            )}
+
+            {isCompletingProfile && (
               <ModernInput
                 label="Full Name"
                 value={name}
@@ -859,7 +952,7 @@ export default function AuthScreen() {
               />
             )}
 
-            {!isLogin && (
+            {isCompletingProfile && (
               <>
                 <ModernInput
                   label="Phone Number"
@@ -878,26 +971,30 @@ export default function AuthScreen() {
               </>
             )}
 
-            <ModernInput
-              label="Email Address"
-              value={email}
-              onChangeText={setEmail}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              error={emailError}
-              placeholder="Email address"
-            />
+            {!profileRecoveryMode && (
+              <ModernInput
+                label="Email Address"
+                value={email}
+                onChangeText={setEmail}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                error={emailError}
+                placeholder="Email address"
+              />
+            )}
 
-            <ModernInput
-              label="Password"
-              value={password}
-              onChangeText={setPassword}
-              secureTextEntry={true}
-              error={passwordError}
-              placeholder="Password"
-            />
+            {!profileRecoveryMode && (
+              <ModernInput
+                label="Password"
+                value={password}
+                onChangeText={setPassword}
+                secureTextEntry={true}
+                error={passwordError}
+                placeholder="Password"
+              />
+            )}
 
-            {isLogin && (
+            {isLogin && !profileRecoveryMode && (
               <TouchableOpacity
                 style={styles.forgotPasswordLink}
                 onPress={async () => {
@@ -924,7 +1021,7 @@ export default function AuthScreen() {
               </TouchableOpacity>
             )}
 
-            {!isLogin && (
+            {!isLogin && !profileRecoveryMode && (
               <ModernInput
                 label="Confirm Password"
                 value={confirmPassword}
@@ -936,7 +1033,7 @@ export default function AuthScreen() {
             )}
 
             {/* Role Selection */}
-            {!isLogin && (
+            {isCompletingProfile && (
               <View style={styles.roleSection}>
                 <Text style={styles.sectionTitle}>I want to...</Text>
                 <View style={styles.roleContainer}>
@@ -945,23 +1042,35 @@ export default function AuthScreen() {
                     title="Book a Service"
                     description="Hire artists and professionals for your event"
                     icon="bullseye"
-                    active={userRole === "client"}
-                    onPress={() => setUserRole("client")}
+                    active={
+                      userRole === "client" &&
+                      (!profileRecoveryMode || recoveryRoleSelected)
+                    }
+                    onPress={() => {
+                      setUserRole("client");
+                      if (profileRecoveryMode) setRecoveryRoleSelected(true);
+                    }}
                   />
                   <RoleCard
                     role="artist"
                     title="Offer My Service"
                     description="Get hired and showcase your talent"
                     icon="palette"
-                    active={userRole === "artist"}
-                    onPress={() => setUserRole("artist")}
+                    active={
+                      userRole === "artist" &&
+                      (!profileRecoveryMode || recoveryRoleSelected)
+                    }
+                    onPress={() => {
+                      setUserRole("artist");
+                      if (profileRecoveryMode) setRecoveryRoleSelected(true);
+                    }}
                   />
                 </View>
               </View>
             )}
 
             {/* Artist-specific fields */}
-            {!isLogin && userRole === "artist" && (
+            {isCompletingProfile && userRole === "artist" && (
               <>
                 <ModernInput
                   label="Store/Business Name"
@@ -1083,7 +1192,7 @@ export default function AuthScreen() {
               </View>
             </Modal>
 
-            {!isLogin && (
+            {isCompletingProfile && (
               <>
                 <View style={styles.termsCheckRow}>
                   <TouchableOpacity
@@ -1143,18 +1252,25 @@ export default function AuthScreen() {
 
             {/* Primary Submit Button */}
             <ModernButton
-              title={isLogin ? "Sign In" : "Create Account"}
+              title={
+                profileRecoveryMode
+                  ? "Complete Profile"
+                  : isLogin
+                    ? "Sign In"
+                    : "Create Account"
+              }
               onPress={handleAuthentication}
               loading={loading}
               style={styles.submitButton}
             />
 
-            {/* Divider */}
-            <View style={styles.dividerContainer}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>OR</Text>
-              <View style={styles.dividerLine} />
-            </View>
+            {!profileRecoveryMode && (
+              <View style={styles.dividerContainer}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerText}>OR</Text>
+                <View style={styles.dividerLine} />
+              </View>
+            )}
 
             {/* Google Sign-In — card style with arrow */}
             {/*
@@ -1188,19 +1304,24 @@ export default function AuthScreen() {
             </TouchableOpacity>
             */}
 
-            {/* Bottom toggle */}
-            <View style={styles.toggleContainer}>
-              <Text style={styles.toggleText}>
-                {isLogin
-                  ? "Don't have an account? "
-                  : "Already have an account? "}
-              </Text>
-              <TouchableOpacity onPress={toggleAuthMode}>
-                <Text style={styles.toggleLink}>
-                  {isLogin ? "Sign Up" : "Sign In"}
-                </Text>
+            {profileRecoveryMode ? (
+              <TouchableOpacity onPress={leaveProfileRecovery} style={styles.toggleContainer}>
+                <Text style={styles.toggleLink}>This isn&apos;t your account? Sign out</Text>
               </TouchableOpacity>
-            </View>
+            ) : (
+              <View style={styles.toggleContainer}>
+                <Text style={styles.toggleText}>
+                  {isLogin
+                    ? "Don't have an account? "
+                    : "Already have an account? "}
+                </Text>
+                <TouchableOpacity onPress={toggleAuthMode}>
+                  <Text style={styles.toggleLink}>
+                    {isLogin ? "Sign Up" : "Sign In"}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            )}
 
             </View>
             </KeyboardAwareScrollView>

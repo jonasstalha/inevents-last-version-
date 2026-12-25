@@ -422,7 +422,7 @@ const TicketsScreen = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
+      <StatusBar barStyle="dark-content" />
       
       <View style={styles.underDevelopmentContainer}>
         <Ionicons name="construct-outline" size={80} color="#4C4EC7" />
@@ -738,7 +738,7 @@ const PlaceholderComponent = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
+      <StatusBar barStyle="dark-content" />
       
       <Animated.ScrollView
         showsVerticalScrollIndicator={false}

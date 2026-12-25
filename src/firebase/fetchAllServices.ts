@@ -1,4 +1,17 @@
-import { collection, doc, getCountFromServer, getDoc, getDocs, getFirestore, query, where } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getCountFromServer,
+  getDoc,
+  getDocs,
+  getFirestore,
+  limit,
+  orderBy,
+  query,
+  startAfter,
+  where,
+  type DocumentSnapshot,
+} from 'firebase/firestore';
 import type { FetchedServiceResult } from './firebaseTypes';
 import { MarketplaceServiceSummary, searchMarketplace } from './marketplaceSearchService';
 import app from './firebaseConfig';
@@ -36,75 +49,154 @@ export const fetchMarketplaceServiceCountFromFirebase = async (): Promise<number
 };
 
 // Fetch all services from all users
-export const fetchAllServicesFromFirebase = async () => {
+export const fetchAllServicesFromFirebase = async (pageSize: number = 300) => {
   const db = getFirestore(app);
-  const usersRef = collection(db, 'users');
-  const usersSnap = await getDocs(usersRef);
   const allServices: any[] = [];
-  for (const userDoc of usersSnap.docs) {
-    const servicesRef = collection(db, 'users', userDoc.id, 'services');
-    const servicesSnap = await getDocs(servicesRef);
-    for (const serviceDoc of servicesSnap.docs) {
-      const serviceData: any = { id: serviceDoc.id, ...serviceDoc.data(), userId: userDoc.id };
-      
-      // Fetch comments to calculate rating
-      try {
-        const commentsRef = collection(db, 'users', userDoc.id, 'services', serviceDoc.id, 'comments');
-        const commentsSnap = await getDocs(commentsRef);
-        
-        let totalRating = 0;
-        let totalRaters = 0;
-        const comments: any[] = [];
-        
-        commentsSnap.forEach(commentDoc => {
-          const commentData = commentDoc.data();
-          comments.push({ id: commentDoc.id, ...commentData });
-          
-          // Only count valid ratings (1-5)
-          const rating = Number(commentData.rating ?? commentData.stars ?? commentData.score);
-          if (Number.isFinite(rating) && rating >= 1 && rating <= 5) {
-            totalRating += rating;
-            totalRaters++;
+  const topLevelQuery = query(
+    collection(db, 'services'),
+    orderBy('createdAt', 'desc'),
+    limit(pageSize),
+  );
+
+  try {
+    const topLevelSnapshot = await getDocs(topLevelQuery);
+    const mergedByIdentity = new Map<string, any>();
+    topLevelSnapshot.docs.forEach((serviceDoc) => {
+      const data = serviceDoc.data();
+      const artistId = String(data.artistId || data.userId || '');
+      const identity = artistId ? `${artistId}:${serviceDoc.id}` : `global:${serviceDoc.id}`;
+      mergedByIdentity.set(identity, {
+        id: serviceDoc.id,
+        ...data,
+        userId: artistId || data.userId,
+        source: 'top-level',
+      });
+    });
+
+    if (mergedByIdentity.size < pageSize) {
+      const artistSnapshot = await getDocs(
+        query(collection(db, 'users'), where('role', '==', 'artist'), limit(pageSize)),
+      );
+      const nestedSnapshots = await Promise.all(
+        artistSnapshot.docs.map((artistDoc) =>
+          getDocs(query(collection(db, 'users', artistDoc.id, 'services'), limit(pageSize))),
+        ),
+      );
+      artistSnapshot.docs.forEach((artistDoc, index) => {
+        nestedSnapshots[index].docs.forEach((serviceDoc) => {
+          const data = serviceDoc.data();
+          const artistId = String(data.artistId || data.userId || artistDoc.id);
+          const identity = `${artistId}:${serviceDoc.id}`;
+          if (!mergedByIdentity.has(identity)) {
+            mergedByIdentity.set(identity, {
+              id: serviceDoc.id,
+              ...data,
+              artistId,
+              userId: artistId,
+              source: 'nested-legacy',
+              sourceNestedPath: serviceDoc.ref.path,
+            });
           }
         });
-        
-        // Add calculated rating fields to service
-        serviceData.comments = comments;
-        serviceData.totalRating = totalRating;
-        serviceData.totalRaters = totalRaters;
-        serviceData.ordersCount = serviceData.ordersCount || 0;
-        const normalizedExtras = Array.isArray(serviceData.extras)
-          ? serviceData.extras
-          : Array.isArray(serviceData.addOns)
-            ? serviceData.addOns
-            : Array.isArray(serviceData.extraServices)
-              ? serviceData.extraServices
-              : [];
-        serviceData.extras = normalizedExtras;
-        serviceData.addOns = Array.isArray(serviceData.addOns) ? serviceData.addOns : normalizedExtras;
-        serviceData.extraServices = Array.isArray(serviceData.extraServices) ? serviceData.extraServices : normalizedExtras;
-      } catch (error) {
-        console.error("Error fetching comments for service:", serviceDoc.id, error);
-        serviceData.comments = [];
-        serviceData.totalRating = 0;
-        serviceData.totalRaters = 0;
-        serviceData.ordersCount = 0;
-        const fallbackExtras = Array.isArray(serviceData.extras)
-          ? serviceData.extras
-          : Array.isArray(serviceData.addOns)
-            ? serviceData.addOns
-            : Array.isArray(serviceData.extraServices)
-              ? serviceData.extraServices
-              : [];
-        serviceData.extras = fallbackExtras;
-        serviceData.addOns = Array.isArray(serviceData.addOns) ? serviceData.addOns : fallbackExtras;
-        serviceData.extraServices = Array.isArray(serviceData.extraServices) ? serviceData.extraServices : fallbackExtras;
-      }
-      
+      });
+    }
+
+    for (const serviceData of mergedByIdentity.values()) {
+      serviceData.comments = [];
+      serviceData.totalRating = Number(serviceData.totalRating || 0);
+      serviceData.totalRaters = Number(serviceData.totalRaters || serviceData.ratingCount || 0);
+      serviceData.ordersCount = Number(serviceData.ordersCount || 0);
+      const normalizedExtras = Array.isArray(serviceData.extras)
+        ? serviceData.extras
+        : Array.isArray(serviceData.addOns)
+          ? serviceData.addOns
+          : Array.isArray(serviceData.extraServices)
+            ? serviceData.extraServices
+            : [];
+      serviceData.extras = normalizedExtras;
+      serviceData.addOns = Array.isArray(serviceData.addOns) ? serviceData.addOns : normalizedExtras;
+      serviceData.extraServices = Array.isArray(serviceData.extraServices) ? serviceData.extraServices : normalizedExtras;
       allServices.push(serviceData);
     }
+    return allServices.slice(0, pageSize);
+  } catch (error) {
+    console.error('Centralized admin service query failed; using bounded nested fallback:', error);
+  }
+
+  const usersSnap = await getDocs(
+    query(collection(db, 'users'), where('role', '==', 'artist'), limit(pageSize)),
+  );
+  const serviceSnapshots = await Promise.all(
+    usersSnap.docs.map((userDoc) =>
+      getDocs(query(collection(db, 'users', userDoc.id, 'services'), limit(pageSize))),
+    ),
+  );
+  const mergedByIdentity = new Map<string, any>();
+  for (let index = 0; index < usersSnap.docs.length; index += 1) {
+    const userDoc = usersSnap.docs[index];
+    for (const serviceDoc of serviceSnapshots[index].docs) {
+      const identity = `${userDoc.id}:${serviceDoc.id}`;
+      if (!mergedByIdentity.has(identity)) {
+        mergedByIdentity.set(identity, {
+          id: serviceDoc.id,
+          ...serviceDoc.data(),
+          artistId: userDoc.id,
+          userId: userDoc.id,
+          source: 'nested-legacy',
+          sourceNestedPath: serviceDoc.ref.path,
+        });
+      }
+    }
+  }
+  for (const serviceData of mergedByIdentity.values()) {
+    serviceData.comments = [];
+    serviceData.totalRating = Number(serviceData.totalRating || 0);
+    serviceData.totalRaters = Number(serviceData.totalRaters || serviceData.ratingCount || 0);
+    serviceData.ordersCount = Number(serviceData.ordersCount || 0);
+    allServices.push(serviceData);
   }
   return allServices;
+};
+
+export type AdminServicePage = {
+  services: any[];
+  lastSnapshot: DocumentSnapshot | null;
+  hasMore: boolean;
+};
+
+export const fetchAdminServicesPage = async (
+  pageSize: number = 50,
+  cursor: DocumentSnapshot | null = null,
+  filters: { status?: string; category?: string; artistId?: string } = {},
+): Promise<AdminServicePage> => {
+  const db = getFirestore(app);
+  const constraints: any[] = [];
+  if (filters.status && filters.status !== 'all') {
+    constraints.push(where('status', '==', filters.status));
+  }
+  if (filters.category && filters.category !== 'all') {
+    constraints.push(where('category', '==', filters.category));
+  }
+  if (filters.artistId) {
+    constraints.push(where('artistId', '==', filters.artistId));
+  }
+  constraints.push(orderBy('createdAt', 'desc'));
+  if (cursor) constraints.push(startAfter(cursor));
+  constraints.push(limit(pageSize + 1));
+
+  const snapshot = await getDocs(query(collection(db, 'services'), ...constraints));
+  const pageDocs = snapshot.docs.slice(0, pageSize);
+  const services = pageDocs.map((serviceDoc) => ({
+    id: serviceDoc.id,
+    ...serviceDoc.data(),
+    source: 'top-level',
+  }));
+
+  return {
+    services,
+    lastSnapshot: pageDocs.length > 0 ? pageDocs[pageDocs.length - 1] : null,
+    hasMore: snapshot.docs.length > pageSize,
+  };
 };
 
 // Fetch a specific service by its ID

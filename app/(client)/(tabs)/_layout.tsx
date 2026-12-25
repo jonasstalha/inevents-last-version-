@@ -3,7 +3,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { usePathname, useRouter } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
-import { collection, getFirestore, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, getFirestore, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { Bell, LogIn } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { Animated, Easing, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -63,11 +63,10 @@ const Theme = {
 };
 
 // Header component with title and right icons
-function Header({ title }: { title: string }) {
+function Header({ title, unreadCount }: { title: string; unreadCount: number }) {
   const router = useRouter();
   const pathname = usePathname();
   const { user } = useAuth();
-  const [unreadCount, setUnreadCount] = useState(0);
   const notificationNavigationPending = useRef(false);
   const isNotificationsPage = pathname === '/invoices';
 
@@ -76,27 +75,6 @@ function Header({ title }: { title: string }) {
       notificationNavigationPending.current = false;
     }
   }, [isNotificationsPage]);
-
-  useEffect(() => {
-    if (!user?.uid) {
-      setUnreadCount(0);
-      return;
-    }
-    const db = getFirestore();
-    const notifsRef = collection(db, 'users', user.uid, 'notifications');
-    const q = query(
-      notifsRef,
-      where('isRead', '==', false),
-      orderBy('createdAt', 'desc'),
-      limit(100),
-    );
-    const unsub = onSnapshot(q, (snap) => {
-      setUnreadCount(snap.size);
-    }, (err) => {
-      console.warn('Failed to fetch unread count:', err);
-    });
-    return () => unsub();
-  }, [user?.uid]);
 
   const handleAuthNavigation = () => {
     console.log('Navigating to auth page for login/registration');
@@ -277,6 +255,32 @@ function CustomTabBar({ state, descriptors, emitter, navigateToTab }: BottomTabB
 }
 
 export default function Layout() {
+  const { user } = useAuth();
+  const [unreadNotifications, setUnreadNotifications] = useState<{
+    uid: string;
+    count: number;
+  } | null>(null);
+  const unreadCount =
+    user?.uid && unreadNotifications?.uid === user.uid ? unreadNotifications.count : 0;
+
+  useEffect(() => {
+    if (!user?.uid) return;
+
+    let active = true;
+    const notifsRef = collection(getFirestore(), 'users', user.uid, 'notifications');
+    const q = query(notifsRef, where('isRead', '==', false), limit(100));
+    const unsubscribe = onSnapshot(q, (snap) => {
+      if (active) setUnreadNotifications({ uid: user.uid, count: snap.size });
+    }, (err) => {
+      if (active) console.warn('Failed to fetch unread count:', err);
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [user?.uid]);
+
   // Function to get page title based on route name
   const getPageTitle = (routeName: string) => {
     switch (routeName) {
@@ -300,7 +304,7 @@ export default function Layout() {
       <Tabs
         screenOptions={({ route }) => ({
           headerShown: true,
-          header: () => <Header title={getPageTitle(route.name)} />,
+          header: () => <Header title={getPageTitle(route.name)} unreadCount={unreadCount} />,
           tabBarStyle: { display: 'none' }, // Hide default tab bar
           contentStyle: { 
             backgroundColor: Theme.colors.background,

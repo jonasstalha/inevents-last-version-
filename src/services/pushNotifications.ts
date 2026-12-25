@@ -1,27 +1,25 @@
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
-import { deleteDoc, deleteField, doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
-import { Platform } from 'react-native';
-import { auth, db } from '@/src/firebase/firebaseConfig';
-import { canLoadExpoNotifications } from './notificationAvailability';
+import { deleteField, doc, updateDoc } from 'firebase/firestore';
+import { db } from '@/src/firebase/firebaseConfig';
 
 function getProjectId(): string | undefined {
-  return Constants.expoConfig?.extra?.eas?.projectId || Constants.easConfig?.projectId;
+  const constants: any = Constants;
+  return (
+    constants?.expoConfig?.extra?.eas?.projectId ||
+    constants?.easConfig?.projectId
+  );
 }
 
-const pendingRegistrations = new Map<string, Promise<void>>();
-
-async function performPushTokenRegistration(userId: string): Promise<void> {
+export async function registerPushTokenForUser(userId: string): Promise<void> {
   if (!userId) return;
 
-  if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
-    console.log('[push] Skipping push token registration on unsupported platform');
-    return;
-  }
-
-  if (!canLoadExpoNotifications()) {
+  // Avoid running push registration inside Expo Go to prevent
+  // auto-registration side-effects introduced in SDK 53+. Use
+  // a development build or real device for push functionality.
+  if (Constants.appOwnership === 'expo') {
     console.warn(
-      '[push] Native notification modules are unavailable — skipping push registration. Install a matching development build.',
+      '[push] Running in Expo Go — skipping push registration. Use a development build instead.',
     );
     return;
   }
@@ -31,18 +29,9 @@ async function performPushTokenRegistration(userId: string): Promise<void> {
     return;
   }
 
-  const currentUser = auth.currentUser;
-  if (!currentUser || currentUser.uid !== userId) {
-    console.warn('[push] Skipping token registration: authenticated user does not match user profile');
-    return;
-  }
-
   try {
-    console.info('[native-diag] push:notifications-module-import:start');
     const Notifications = (await import('expo-notifications')) as typeof import('expo-notifications');
-    console.info('[native-diag] push:notifications-module-import:complete');
 
-    console.info('[native-diag] push:set-notification-handler:start');
     Notifications.setNotificationHandler({
       handleNotification: async () => ({
         shouldShowAlert: true,
@@ -52,28 +41,13 @@ async function performPushTokenRegistration(userId: string): Promise<void> {
         shouldShowList: true,
       }),
     });
-    console.info('[native-diag] push:set-notification-handler:complete');
 
-    if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync('default', {
-        name: 'default',
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 250, 250, 250],
-        lightColor: '#4C4EC7',
-        sound: 'default',
-      });
-    }
-
-    console.info('[native-diag] push:get-permissions:start');
     const { status: existingStatus } = await Notifications.getPermissionsAsync();
     let finalStatus = existingStatus;
-    console.info('[native-diag] push:get-permissions:complete', { granted: existingStatus === 'granted' });
 
     if (existingStatus !== 'granted') {
-      console.info('[native-diag] push:request-permissions:start');
       const { status } = await Notifications.requestPermissionsAsync();
       finalStatus = status;
-      console.info('[native-diag] push:request-permissions:complete', { granted: status === 'granted' });
     }
 
     if (finalStatus !== 'granted') {
@@ -82,78 +56,50 @@ async function performPushTokenRegistration(userId: string): Promise<void> {
     }
 
     const projectId = getProjectId();
-    if (!projectId) {
-      throw new Error('EAS project ID is missing from the Expo app configuration');
-    }
-    console.info('[native-diag] push:get-expo-token:start');
-    const expoTokenResponse = await Notifications.getExpoPushTokenAsync({ projectId });
-    console.info('[native-diag] push:get-expo-token:complete');
+    const expoTokenResponse = await Notifications.getExpoPushTokenAsync(
+      projectId ? { projectId } : undefined,
+    );
     const expoPushToken = expoTokenResponse.data;
 
-    if (auth.currentUser?.uid !== userId) {
-      console.warn('[push] User changed during token registration; token was not stored');
-      return;
+    let nativePushToken = '';
+    try {
+      const nativeTokenResponse = await Notifications.getDevicePushTokenAsync();
+      nativePushToken = String(nativeTokenResponse.data || '');
+    } catch (nativeTokenError) {
+      console.warn('[push] Unable to get native push token', nativeTokenError);
     }
 
-    await setDoc(doc(db, 'users', currentUser.uid, 'private', 'pushToken'), {
-      token: expoPushToken,
-      updatedAt: serverTimestamp(),
-    }, { merge: true });
+    const userRef = doc(db, 'users', userId);
+    await updateDoc(userRef, {
+      expoPushToken,
+      pushToken: expoPushToken,
+      ...(nativePushToken ? { fcmToken: nativePushToken } : {}),
+      pushTokenUpdatedAt: new Date().toISOString(),
+    });
 
-    const userRef = doc(db, 'users', currentUser.uid);
-    const profileSnapshot = await getDoc(userRef);
-    if (profileSnapshot.exists() && 'expoPushToken' in profileSnapshot.data()) {
-      await updateDoc(userRef, {
-        expoPushToken: deleteField(),
-        pushTokenUpdatedAt: deleteField(),
+    if (Device.osName === 'Android') {
+      await Notifications.setNotificationChannelAsync('default', {
+        name: 'default',
+        importance: Notifications.AndroidImportance.MAX,
+        vibrationPattern: [0, 250, 250, 250],
+        lightColor: '#4f46e5',
+        sound: 'default',
       });
     }
 
     console.log('[push] Push token registered for user:', userId);
   } catch (error) {
-    console.error('[push] Failed to register push token', error);
-    throw error;
+    console.warn('[push] Failed to register push token', error);
   }
-}
-
-export function registerPushTokenForUser(userId: string): Promise<void> {
-  if (!userId) return Promise.resolve();
-  const pending = pendingRegistrations.get(userId);
-  if (pending) return pending;
-
-  let registration: Promise<void>;
-  registration = performPushTokenRegistration(userId).finally(() => {
-    if (pendingRegistrations.get(userId) === registration) {
-      pendingRegistrations.delete(userId);
-    }
-  });
-  pendingRegistrations.set(userId, registration);
-  return registration;
 }
 
 export async function unregisterPushTokenForUser(userId: string): Promise<void> {
-  const pendingRegistration = pendingRegistrations.get(userId);
-  if (pendingRegistration) {
-    try {
-      await pendingRegistration;
-    } catch (error) {
-      console.warn('[push] Registration failed before token cleanup; continuing cleanup', error);
-    }
-  }
+  if (!userId) return;
 
-  const currentUser = auth.currentUser;
-  if (!userId || !currentUser || currentUser.uid !== userId) {
-    throw new Error('Cannot unregister push token for a different authenticated user');
-  }
-
-  const userRef = doc(db, 'users', userId);
-  await deleteDoc(doc(db, 'users', userId, 'private', 'pushToken'));
-  const userSnapshot = await getDoc(userRef);
-  if (userSnapshot.exists() && 'expoPushToken' in userSnapshot.data()) {
-    await updateDoc(userRef, {
-      expoPushToken: deleteField(),
-      pushTokenUpdatedAt: deleteField(),
-    });
-  }
-  console.info('[push] Push token unregistered for authenticated user');
+  await updateDoc(doc(db, 'users', userId), {
+    expoPushToken: deleteField(),
+    pushToken: deleteField(),
+    fcmToken: deleteField(),
+    pushTokenUpdatedAt: deleteField(),
+  });
 }

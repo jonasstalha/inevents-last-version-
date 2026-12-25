@@ -58,7 +58,6 @@ export default function AdminNotificationsScreen() {
     const announcementsQuery = query(
       collection(db, 'announcements'),
       where('publishedBy', '==', user.uid),
-      orderBy('createdAt', 'desc'),
       limit(20),
     );
     let hasNotifications = false;

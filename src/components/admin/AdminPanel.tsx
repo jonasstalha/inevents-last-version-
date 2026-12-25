@@ -1,6 +1,6 @@
 import DateTimePicker from '@react-native-community/datetimepicker';
 import Constants from 'expo-constants';
-import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, query, Timestamp, updateDoc, where } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, onSnapshot, query, Timestamp, updateDoc, where } from 'firebase/firestore';
 import {
     Activity,
     ArrowDown,
@@ -49,6 +49,8 @@ import { debugFirebaseConnection } from '../../firebase/debugFirebase';
 import { fetchAllServicesFromFirebase } from '../../firebase/fetchAllServices';
 import { auth, db, firebaseConfigObject } from '../../firebase/firebaseConfig';
 import { moderateMarketplaceListing } from '../../firebase/serviceModerationService';
+import { deleteAdminUser } from '../../firebase/adminAccountService';
+import { createAdminCoupon, deleteAdminCoupon, updateAdminCoupon } from '../../firebase/adminCouponService';
 
 type User = {
   id: string;
@@ -257,7 +259,11 @@ export default function AdminPanel({ initialTab = 'dashboard', hideTabBar = fals
   const fetchCoupons = async () => {
     setCouponsLoading(true);
     try {
-      const q = query(collection(db, 'coupons'), where('artistId', '==', 'admin'));
+      const q = query(
+        collection(db, 'coupons'),
+        where('artistId', '==', 'admin'),
+        limit(200),
+      );
       const snapshot = await getDocs(q);
       const fetched: Coupon[] = snapshot.docs.map(doc => {
         const d = doc.data();
@@ -335,22 +341,12 @@ export default function AdminPanel({ initialTab = 'dashboard', hideTabBar = fals
   const onRefresh = async () => {
     setRefreshing(true);
     try {
-      console.log('🔄 Manual refresh triggered');
-      await fetchUsers();
-      await fetchServicesAndTickets();
-      await fetchCoupons();
-      await fetchFinancialData();
-      // Refresh real order counts
-      const ordersRef = collection(db, 'orders');
-      const snap = await getDocs(ordersRef);
-      const counts: Record<string, number> = {};
-      snap.docs.forEach(d => {
-        const data = d.data() as any;
-        const sid = data.serviceId || data.service_id || data.gigId || data.gig_id || '';
-        if (sid) counts[sid] = (counts[sid] || 0) + 1;
-      });
-      setServiceOrderCounts(counts);
-      console.log('✅ Manual refresh completed');
+      await Promise.all([
+        fetchUsers(),
+        fetchServicesAndTickets(),
+        fetchCoupons(),
+        fetchFinancialData(),
+      ]);
     } catch (error) {
       console.error('❌ Error refreshing data:', error);
     } finally {
@@ -1444,7 +1440,7 @@ service cloud.firestore {
         }
       };
 
-      const ordersSnapshot = await getDocs(collection(db, 'orders'));
+      const ordersSnapshot = await getDocs(query(collection(db, 'orders'), limit(2000)));
       ordersSnapshot.docs.forEach((orderDoc) => processOrder(orderDoc.data()));
 
       const averageOrderValue = orderValues.length > 0 ? totalRevenue / orderValues.length : 0;
@@ -1508,7 +1504,7 @@ service cloud.firestore {
     setUsersError(false);
     try {
       setUsersLoading(true);
-      const usersCollection = collection(db, 'users');
+      const usersCollection = query(collection(db, 'users'), limit(500));
       const usersSnapshot = await getDocs(usersCollection);
 
       const usersData = usersSnapshot.docs.map((doc) => {
@@ -1589,9 +1585,9 @@ service cloud.firestore {
         };
       };
       const allItems: Service[] = [];
-      const servicesSnapshot = await getDocs(collection(db, 'services'));
+      const servicesSnapshot = await getDocs(query(collection(db, 'services'), limit(300)));
       servicesSnapshot.forEach((doc) => { allItems.push(mapDocToService(doc, 'service')); });
-      const ticketsSnapshot = await getDocs(collection(db, 'tickets'));
+      const ticketsSnapshot = await getDocs(query(collection(db, 'tickets'), limit(300)));
       ticketsSnapshot.forEach((doc) => { allItems.push(mapDocToService(doc, 'ticket')); });
       try {
         const userStoredServices = await fetchAllServicesFromFirebase();
@@ -1637,7 +1633,7 @@ service cloud.firestore {
   };
 
   useEffect(() => {
-    const unsubscribeServices = onSnapshot(collection(db, 'services'), (snapshot) => {
+    const unsubscribeServices = onSnapshot(query(collection(db, 'services'), limit(300)), (snapshot) => {
       setServices((prev) => {
         const merged = new Map(prev.map(s => [s.id, s]));
         snapshot.docs.forEach((doc) => {
@@ -1667,7 +1663,7 @@ service cloud.firestore {
       });
     });
 
-    const unsubscribeTickets = onSnapshot(collection(db, 'tickets'), (snapshot) => {
+    const unsubscribeTickets = onSnapshot(query(collection(db, 'tickets'), limit(300)), (snapshot) => {
       setServices((prev) => {
         const merged = new Map(prev.map(s => [s.id, s]));
         snapshot.docs.forEach((doc) => {
@@ -1705,7 +1701,7 @@ service cloud.firestore {
 
   // Keep purchase totals synchronized with real orders.
   useEffect(() => {
-    return onSnapshot(collection(db, 'orders'), (snapshot) => {
+    return onSnapshot(query(collection(db, 'orders'), limit(2000)), (snapshot) => {
       const counts: Record<string, number> = {};
       snapshot.docs.forEach((orderDoc) => {
         const data = orderDoc.data();
@@ -1729,7 +1725,7 @@ service cloud.firestore {
         { text: 'Delete', style: 'destructive', onPress: async () => {
             try {
               setUsersLoading(true);
-              await deleteDoc(doc(db, 'users', userId));
+                await deleteAdminUser(userId);
               await fetchUsers();
               Alert.alert('Success', 'User deleted successfully');
             } catch (error) {
@@ -1770,46 +1766,31 @@ service cloud.firestore {
   };
 
   useEffect(() => {
-    console.log('🚀 Admin Panel useEffect triggered');
     const initializeData = async () => {
-      console.log('🔄 Starting data initialization...');
       try {
-        await fetchUsers();
-        console.log('✅ Users fetch completed');
-        await fetchServicesAndTickets();
-        console.log('✅ Services and tickets fetch completed');
-        await fetchCoupons();
-        console.log('✅ Coupons fetch completed');
-        await fetchFinancialData();
-        console.log('✅ Financial data fetch completed');
+        await Promise.all([
+          fetchUsers(),
+          fetchServicesAndTickets(),
+          fetchCoupons(),
+          fetchFinancialData(),
+        ]);
       } catch (error) {
         console.error('❌ Error in data initialization:', error);
       }
     };
     initializeData();
-    const interval = setInterval(() => {
-      console.log('🔄 Periodic refresh triggered');
-      initializeData();
-    }, 60000);
     return () => {
-      console.log('🧹 Cleaning up interval');
-      clearInterval(interval);
+      // Real-time listeners below own subsequent refreshes.
     };
   }, []);
 
   useEffect(() => {
     const listeners = [
-      onSnapshot(collection(db, 'orders'), () => {
+      onSnapshot(query(collection(db, 'orders'), limit(2000)), () => {
         fetchFinancialData();
       }, (error) => {
         setFinancialError(true);
         console.error('Admin dashboard orders listener failed:', error);
-      }),
-      onSnapshot(collection(db, 'users'), () => {
-        fetchUsers();
-      }, (error) => {
-        setUsersError(true);
-        console.error('Admin dashboard users listener failed:', error);
       }),
     ];
     return () => {
@@ -2206,44 +2187,7 @@ service cloud.firestore {
   );
 
   const handleDenyService = async (serviceId: string) => {
-    Alert.alert('Deny Service', 'This will permanently delete this service. Continue?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            const service = services.find(s => s.id === serviceId);
-            if (!service) return;
-            const topLevelCollection = service.type === 'service' ? 'services' : 'tickets';
-            const topDocRef = doc(db, topLevelCollection, serviceId);
-            const topSnap = await getDoc(topDocRef);
-            if (topSnap.exists()) {
-              await deleteDoc(topDocRef);
-            }
-            const usersRef = collection(db, 'users');
-            const usersSnap = await getDocs(usersRef);
-            for (const userDoc of usersSnap.docs) {
-              const userServiceRef = doc(db, 'users', userDoc.id, 'services', serviceId);
-              const userServiceSnap = await getDoc(userServiceRef);
-              if (userServiceSnap.exists()) {
-                await deleteDoc(userServiceRef);
-              }
-              const userTicketRef = doc(db, 'users', userDoc.id, 'tickets', serviceId);
-              const userTicketSnap = await getDoc(userTicketRef);
-              if (userTicketSnap.exists()) {
-                await deleteDoc(userTicketRef);
-              }
-            }
-            setServices(prev => prev.filter(s => s.id !== serviceId));
-            Alert.alert('Deleted', 'Service has been permanently deleted.');
-          } catch (err) {
-            console.error('Failed to delete service:', err);
-            Alert.alert('Error', 'Failed to delete service.');
-          }
-        },
-      },
-    ]);
+    await handleRejectService(serviceId);
   };
 
   const handleImproveService = (serviceId: string) => {
@@ -2343,7 +2287,7 @@ service cloud.firestore {
               <Text style={{ textAlign: 'center', color: Theme.colors.textLight, padding: Theme.spacing.md }}>
                 Showing {filteredServices.length} of {services.length} services
               </Text>
-            ) : null}
+            ) : undefined}
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
           />
         )}
@@ -2730,10 +2674,10 @@ service cloud.firestore {
         minOrderValue: minOrderAmount,
       };
 
-      const docRef = await addDoc(collection(db, 'coupons'), couponData);
+      const couponId = await createAdminCoupon(couponData);
 
       const newCouponEntry: Coupon = {
-        id: docRef.id,
+        id: couponId,
         name,
         code,
         discount,
@@ -2764,7 +2708,7 @@ service cloud.firestore {
     const newIsActive = newStatus === 'active';
     try {
       if (coupon.id) {
-        await updateDoc(doc(db, 'coupons', coupon.id), { isActive: newIsActive });
+        await updateAdminCoupon(coupon.id, newIsActive);
       }
       setCoupons(prev =>
         prev.map(item =>
@@ -2782,7 +2726,7 @@ service cloud.firestore {
       { text: 'Delete', style: 'destructive', onPress: async () => {
         try {
           if (coupon.id) {
-            await deleteDoc(doc(db, 'coupons', coupon.id));
+            await deleteAdminCoupon(coupon.id);
           }
           setCoupons(prev => prev.filter(c => c.id !== coupon.id));
         } catch (err) {

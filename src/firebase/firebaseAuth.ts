@@ -1,8 +1,9 @@
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, updateProfile } from 'firebase/auth';
+import { createUserWithEmailAndPassword, deleteUser, signInWithEmailAndPassword, signOut, updateProfile } from 'firebase/auth';
 import { doc, getFirestore, setDoc } from 'firebase/firestore';
 import { auth } from './firebaseConfig';
 import { registerPushTokenForUser, unregisterPushTokenForUser } from '../services/pushNotifications';
 import { createLegalConsentRecord, type LegalConsentSelection } from './legalConsent';
+import { omitUndefinedValues } from './firestoreData';
 
 export const registerWithEmail = async (
   email: string,
@@ -24,33 +25,42 @@ export const registerWithEmail = async (
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
     const user = userCredential.user;
 
-    // Update profile with display name
-    await updateProfile(user, { displayName: name });
-
-    // Create user document in Firestore
-    const db = getFirestore();
-    const userData: any = {
-      uid: user.uid,
-      email: user.email,
-      name,
-      phoneNumber,
-      isPhoneVerified,
-      role,
-      createdAt: new Date().toISOString(),
-      legalConsent: legalConsentRecord,
-    };
-
-    // Add artist-specific fields if role is artist
-    if (role === 'artist' && artistDetails) {
-      userData.storeName = artistDetails.storeName || '';
-      userData.storeBio = artistDetails.storeBio || '';
-      userData.city = artistDetails.city || '';
-      userData.categories = artistDetails.categories || [];
-      userData.rating = 0;
-      userData.totalRatings = 0;
+    try {
+      await updateProfile(user, { displayName: name.trim() });
+      const db = getFirestore();
+      const userData = omitUndefinedValues({
+        uid: user.uid,
+        email: user.email || email,
+        name: name.trim(),
+        phoneNumber: String(phoneNumber || '').trim(),
+        isPhoneVerified,
+        role,
+        createdAt: new Date().toISOString(),
+        legalConsent: legalConsentRecord,
+        ...(role === 'artist'
+          ? {
+              storeName: artistDetails?.storeName?.trim() || '',
+              ...(artistDetails?.storeBio?.trim()
+                ? { storeBio: artistDetails.storeBio.trim() }
+                : {}),
+              city: artistDetails?.city?.trim() || '',
+              categories: Array.isArray(artistDetails?.categories)
+                ? artistDetails.categories.filter((category) => typeof category === 'string' && category.trim())
+                : [],
+              rating: 0,
+              totalRatings: 0,
+            }
+          : {}),
+      });
+      await setDoc(doc(db, 'users', user.uid), userData);
+    } catch (error) {
+      try {
+        await deleteUser(user);
+      } catch (cleanupError) {
+        console.error('Failed to remove Auth account after profile creation failed:', cleanupError);
+      }
+      throw error;
     }
-
-    await setDoc(doc(db, 'users', user.uid), userData);
 
     return userCredential;
   } catch (error: any) {

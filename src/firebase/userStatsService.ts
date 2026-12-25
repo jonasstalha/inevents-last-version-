@@ -104,6 +104,20 @@ export function calculateConfirmedOrderTotalSpent(orders: readonly object[]): nu
   ), 0);
 }
 
+export function calculateConfirmedOrderStatistics(orders: readonly object[]) {
+  const confirmedOrders = orders.filter((order) =>
+    CONFIRMED_ORDER_STATUSES.has(String(
+      readOrderField(order, 'status') ?? readOrderField(order, 'orderStatus') ?? ''
+    ))
+  );
+
+  return {
+    orders: confirmedOrders.length,
+    points: confirmedOrders.length * 100,
+    totalSpent: calculateConfirmedOrderTotalSpent(orders),
+  };
+}
+
 /**
  * Fetch user statistics from Firebase collections
  */
@@ -125,19 +139,11 @@ export const fetchUserStatistics = async (userId: string): Promise<UserStats> =>
     const tickets = ticketsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
     
     // Calculate statistics
-    const confirmedOrders = orders.filter((order: any) =>
-      CONFIRMED_ORDER_STATUSES.has(order.status || order.orderStatus)
-    );
-    
-    const totalSpent = calculateConfirmedOrderTotalSpent(orders);
-    
-    const points = confirmedOrders.length * 100;
+    const orderStats = calculateConfirmedOrderStatistics(orders);
     
     return {
-      orders: confirmedOrders.length,
+      ...orderStats,
       tickets: tickets.length,
-      points,
-      totalSpent: totalSpent,
       level: 1,
       levelName: 'Bronze Explorer',
       nextLevelPoints: 500,

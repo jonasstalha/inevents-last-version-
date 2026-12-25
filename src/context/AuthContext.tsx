@@ -1,102 +1,142 @@
-import { registerPushTokenForUser, unregisterPushTokenForUser } from '@/src/services/pushNotifications';
-import { canLoadExpoNotifications } from '@/src/services/notificationAvailability';
-import Constants from 'expo-constants';
 import {
-    createUserWithEmailAndPassword,
-    User as FirebaseUser,
-    onAuthStateChanged,
-    reload,
-    sendEmailVerification,
-    sendPasswordResetEmail,
-    signInWithEmailAndPassword,
-    signOut
+  createUserWithEmailAndPassword,
+  deleteUser,
+  sendPasswordResetEmail,
+  User as FirebaseUser,
+  onAuthStateChanged,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+  signOut
 } from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { AppState } from 'react-native';
+import { doc, getDoc, runTransaction, setDoc } from 'firebase/firestore';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { auth, db } from '../firebase/firebaseConfig';
+import {
+  registerPushTokenForUser,
+  unregisterPushTokenForUser,
+} from '@/src/services/pushNotifications';
 import { createLegalConsentRecord, type LegalConsentSelection } from '../firebase/legalConsent';
-
-const cloudFunctionBaseUrl = Constants.expoConfig?.extra?.cloudFunctionBaseUrl as string;
+import { omitUndefinedValues } from '../firebase/firestoreData';
+import { resolveAuthProfileResolution } from './authProfileResolution';
 
 interface User {
   uid: string;
   email: string;
   name: string;
   phoneNumber: string;
-  isPhoneVerified: boolean;
   isEmailVerified: boolean;
-  role: 'client' | 'artist' | 'admin' | null;
-  profileImage?: string;
-  photoURL?: string;
+  isPhoneVerified: boolean;
+  role: 'client' | 'artist' | 'admin';
   storeName?: string;
   storeBio?: string;
   city?: string;
   categories?: string[];
 }
 
+type AuthProfileStatus = 'loading' | 'signedOut' | 'ready' | 'missing' | 'error';
+
+interface ArtistProfileDetails {
+  storeName?: string;
+  storeBio?: string;
+  city?: string;
+  categories?: string[];
+}
+
+interface ProfileInput {
+  email?: string;
+  name: string;
+  phoneNumber: string;
+  isPhoneVerified: boolean;
+  role: 'client' | 'artist';
+  legalConsent: LegalConsentSelection;
+  artistDetails?: ArtistProfileDetails;
+}
+
+export class UserProfileMissingError extends Error {
+  readonly code = 'auth/profile-missing';
+
+  constructor() {
+    super('This account has no user profile. Complete your profile to continue.');
+    this.name = 'UserProfileMissingError';
+  }
+}
+
 interface AuthContextType {
   user: User | null;
   loading: boolean;
-  authState: 'loading' | 'unauthenticated' | 'authenticated-unverified' | 'authenticated-verified';
+  profileStatus: AuthProfileStatus;
   login: (email: string, password: string) => Promise<User | null>;
+  resetPassword: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
   register: (
     email: string,
     password: string,
     name: string,
     phoneNumber: string,
     isPhoneVerified: boolean,
-    role: 'client' | 'artist' | 'admin',
+    role: 'client' | 'artist',
     legalConsent: LegalConsentSelection,
-    artistDetails?: {
-      storeName?: string;
-      storeBio?: string;
-      city?: string;
-      categories?: string[];
-    }
+    artistDetails?: ArtistProfileDetails
   ) => Promise<void>;
+  completeProfile: (profile: ProfileInput) => Promise<User>;
   logout: () => Promise<void>;
-  deleteAccount: () => Promise<void>;
   refreshUser: () => Promise<User | null>;
-  resetPassword: (email: string) => Promise<void>;
-  resendVerificationEmail: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
-const VALID_ROLES: Array<User['role']> = ['client', 'artist', 'admin'];
+const VALID_ROLES: User['role'][] = ['client', 'artist', 'admin'];
 
 const normalizeRole = (role: unknown): User['role'] => {
-  if (typeof role !== 'string') return null;
-  const normalized = role.trim().toLowerCase() as User['role'];
-  return VALID_ROLES.includes(normalized) ? normalized : null;
+  if (typeof role !== 'string') return 'client';
+  const normalized = role.trim().toLowerCase();
+  return VALID_ROLES.includes(normalized as User['role'])
+    ? (normalized as User['role'])
+    : 'client';
 };
+
+const buildProfileData = (firebaseUser: FirebaseUser, profile: ProfileInput) =>
+  omitUndefinedValues({
+    uid: firebaseUser.uid,
+    email: firebaseUser.email || profile.email || '',
+    name: profile.name.trim(),
+    phoneNumber: profile.phoneNumber.trim(),
+    isPhoneVerified: profile.isPhoneVerified,
+    role: profile.role,
+    legalConsent: createLegalConsentRecord(profile.legalConsent),
+    ...(profile.role === 'artist'
+      ? {
+          storeName: profile.artistDetails?.storeName?.trim() || '',
+          ...(profile.artistDetails?.storeBio?.trim()
+            ? { storeBio: profile.artistDetails.storeBio.trim() }
+            : {}),
+          city: profile.artistDetails?.city?.trim() || '',
+          categories: Array.isArray(profile.artistDetails?.categories)
+            ? profile.artistDetails.categories.filter(
+                (category) => typeof category === 'string' && category.trim(),
+              )
+            : [],
+        }
+      : {}),
+  });
 
 const buildUserFromFirebase = (firebaseUser: FirebaseUser, profileData?: any): User => {
   const resolvedRole = normalizeRole(profileData?.role);
-  const base = {
+  return {
     uid: firebaseUser.uid,
     email: profileData?.email || firebaseUser.email || '',
     name: profileData?.name || firebaseUser.displayName || '',
     phoneNumber: profileData?.phoneNumber || firebaseUser.phoneNumber || '',
-    isPhoneVerified: Boolean(profileData?.isPhoneVerified),
     isEmailVerified: firebaseUser.emailVerified,
+    isPhoneVerified: Boolean(profileData?.isPhoneVerified),
     role: resolvedRole,
-    profileImage: profileData?.profileImage || firebaseUser.photoURL || undefined,
-    photoURL: firebaseUser.photoURL || profileData?.profileImage || undefined,
+    storeName: profileData?.storeName,
+    storeBio: profileData?.storeBio,
+    city: profileData?.city,
+    categories: Array.isArray(profileData?.categories)
+      ? profileData.categories
+      : undefined,
   };
-  if (resolvedRole === 'artist') {
-    return {
-      ...base,
-      storeName: profileData?.storeName,
-      storeBio: profileData?.storeBio,
-      city: profileData?.city,
-      categories: Array.isArray(profileData?.categories)
-        ? profileData.categories
-        : undefined,
-    };
-  }
-  return base;
 };
 
 export const useAuth = () => {
@@ -110,147 +150,134 @@ export const useAuth = () => {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const authState = loading
-    ? 'loading'
-    : user
-      ? user.isEmailVerified ? 'authenticated-verified' : 'authenticated-unverified'
-      : 'unauthenticated';
+  const [profileStatus, setProfileStatus] = useState<AuthProfileStatus>('loading');
+  const authEventVersionRef = useRef(0);
+  const pendingProfileWritesRef = useRef(new Set<string>());
+  const registrationInProgressRef = useRef(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser: FirebaseUser | null) => {
-      setLoading(true);
-      if (firebaseUser) {
-        try {
-          await reload(firebaseUser);
-          const currentUser = auth.currentUser || firebaseUser;
-          const userRef = doc(db, 'users', currentUser.uid);
-          const userDoc = await getDoc(userRef);
-
-          // Sync Firebase Auth email verification with Firestore
-          const isEmailVerifiedFromAuth = currentUser.emailVerified;
-          if (userDoc.exists()) {
-            const existingData = userDoc.data();
-            if (existingData.isEmailVerified !== isEmailVerifiedFromAuth) {
-              await setDoc(userRef, {
-                ...existingData,
-                isEmailVerified: isEmailVerifiedFromAuth,
-              }, { merge: true });
-            }
-          } else {
-            await setDoc(userRef, {
-              uid: currentUser.uid,
-              email: currentUser.email || '',
-              name: currentUser.displayName || '',
-              phoneNumber: currentUser.phoneNumber || '',
-              isPhoneVerified: false,
-              isEmailVerified: isEmailVerifiedFromAuth,
-              role: null,
-            }, { merge: true });
-          }
-
-          const userData = buildUserFromFirebase(currentUser, userDoc.data());
-          setUser(userData);
-        } catch (error) {
-          console.error('Error restoring authentication state:', error);
-          setUser(buildUserFromFirebase(firebaseUser));
-        }
-      } else {
+      const eventVersion = ++authEventVersionRef.current;
+      if (!firebaseUser) {
         setUser(null);
+        setProfileStatus('signedOut');
+        setLoading(false);
+        return;
       }
-      setLoading(false);
+
+      setLoading(true);
+      setProfileStatus('loading');
+      setUser(null);
+      try {
+        const userDoc = await getDoc(doc(db, 'users', firebaseUser.uid));
+        if (eventVersion !== authEventVersionRef.current) return;
+        const profileWritePending =
+          pendingProfileWritesRef.current.has(firebaseUser.uid) ||
+          (registrationInProgressRef.current && auth.currentUser?.uid === firebaseUser.uid);
+        const profileResolution = resolveAuthProfileResolution(
+          userDoc.exists(),
+          profileWritePending,
+        );
+        if (profileResolution === 'pending') return;
+        if (profileResolution === 'missing') {
+          setProfileStatus('missing');
+          console.warn('Authenticated account needs profile completion:', firebaseUser.uid);
+          setUser(null);
+          return;
+        }
+        setUser(buildUserFromFirebase(firebaseUser, userDoc.data()));
+        setProfileStatus('ready');
+      } catch (error) {
+        if (eventVersion !== authEventVersionRef.current) return;
+        console.error('Error fetching authenticated user profile:', error);
+        setProfileStatus('error');
+        setUser(null);
+      } finally {
+        if (eventVersion === authEventVersionRef.current) setLoading(false);
+      }
     });
 
-    return () => unsubscribe();
+    return () => {
+      authEventVersionRef.current += 1;
+      unsubscribe();
+    };
   }, []);
 
   useEffect(() => {
     if (!user?.uid) return;
-
-    let active = true;
-    let tokenSubscription: { remove: () => void } | undefined;
-    const registerToken = () => {
-      registerPushTokenForUser(user.uid).catch((error) => {
-        console.warn('Push token registration failed:', error);
-      });
-    };
-
-    registerToken();
-    if (canLoadExpoNotifications()) {
-      import('expo-notifications')
-        .then((Notifications) => {
-          if (active) {
-            tokenSubscription = Notifications.addPushTokenListener(() => registerToken());
-          }
-        })
-        .catch((error) => {
-          console.warn('Push token refresh listener is unavailable:', error);
-        });
-    }
-
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') registerToken();
+    registerPushTokenForUser(user.uid).catch((error) => {
+      console.warn('Push token registration failed:', error);
     });
-
-    return () => {
-      active = false;
-      tokenSubscription?.remove();
-      subscription.remove();
-    };
   }, [user?.uid]);
 
   const login = async (email: string, password: string): Promise<User | null> => {
     const previousUser = auth.currentUser;
-    const shouldRestorePreviousToken = Boolean(
-      previousUser &&
-      previousUser.email?.toLowerCase() !== email.trim().toLowerCase(),
-    );
+    let previousTokenUnregistered = false;
+    let signedInUid: string | null = null;
     try {
-      if (previousUser && shouldRestorePreviousToken) {
-        await unregisterPushTokenForUser(previousUser.uid);
+      if (
+        previousUser &&
+        previousUser.email?.toLowerCase() !== email.trim().toLowerCase()
+      ) {
+        try {
+          await unregisterPushTokenForUser(previousUser.uid);
+          previousTokenUnregistered = true;
+        } catch (cleanupError) {
+          console.error('Failed to unregister push token before account switch:', cleanupError);
+        }
       }
-      const userCredential = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
-      await reload(userCredential.user);
-      const firebaseUser = auth.currentUser || userCredential.user;
+
+      const userCredential = await signInWithEmailAndPassword(auth, email, password);
+      const firebaseUser = userCredential.user;
+      signedInUid = firebaseUser.uid;
 
       const userRef = doc(db, 'users', firebaseUser.uid);
       const userDoc = await getDoc(userRef);
-      if (userDoc.exists()) {
-        const userData = buildUserFromFirebase(firebaseUser, userDoc.data());
-
-        setUser(userData);
-        return userData;
+      if (auth.currentUser?.uid !== firebaseUser.uid) {
+        throw new Error('The active account changed while loading its profile. Please retry.');
+      }
+      if (!userDoc.exists()) {
+        setUser(null);
+        setProfileStatus('missing');
+        throw new UserProfileMissingError();
       }
 
-      const fallbackUser = buildUserFromFirebase(firebaseUser);
-      await setDoc(
-        userRef,
-        {
-          uid: fallbackUser.uid,
-          email: fallbackUser.email,
-          name: fallbackUser.name,
-          phoneNumber: fallbackUser.phoneNumber,
-          isPhoneVerified: fallbackUser.isPhoneVerified,
-          isEmailVerified: firebaseUser.emailVerified,
-          role: fallbackUser.role,
-        },
-        { merge: true },
-      );
-      setUser(fallbackUser);
-      return fallbackUser;
+      const userData = buildUserFromFirebase(firebaseUser, userDoc.data());
+      setUser(userData);
+      setProfileStatus('ready');
+      return userData;
     } catch (error) {
-      if (previousUser && shouldRestorePreviousToken && auth.currentUser?.uid === previousUser.uid) {
+      if (
+        previousUser &&
+        previousTokenUnregistered &&
+        auth.currentUser?.uid === previousUser.uid
+      ) {
         try {
           await registerPushTokenForUser(previousUser.uid);
         } catch (restoreError) {
           console.error('Failed to restore push registration after account switch failed:', restoreError);
         }
       }
+      if (
+        signedInUid &&
+        auth.currentUser?.uid === signedInUid &&
+        !(error instanceof UserProfileMissingError)
+      ) {
+        setUser(null);
+        setProfileStatus('error');
+      }
       console.error('Login error:', error);
       throw error;
     }
   };
 
-  const sendCustomVerificationEmail = async (firebaseUser: FirebaseUser) => {
+  const resetPassword = async (email: string): Promise<void> => {
+    await sendPasswordResetEmail(auth, email.trim());
+  };
+
+  const resendVerificationEmail = async (): Promise<void> => {
+    const firebaseUser = auth.currentUser;
+    if (!firebaseUser) throw new Error('Sign in before requesting a verification email.');
     await sendEmailVerification(firebaseUser);
   };
 
@@ -260,147 +287,147 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     name: string,
     phoneNumber: string,
     isPhoneVerified: boolean,
-    role: 'client' | 'artist' | 'admin',
+    role: 'client' | 'artist',
     legalConsent: LegalConsentSelection,
-    artistDetails?: {
-      storeName?: string;
-      storeBio?: string;
-      city?: string;
-      categories?: string[];
-    }
+    artistDetails?: ArtistProfileDetails
   ) => {
+    registrationInProgressRef.current = true;
+    setProfileStatus('loading');
     try {
-      const legalConsentRecord = createLegalConsentRecord(legalConsent);
-
       const userCredential = await createUserWithEmailAndPassword(auth, email, password);
       const firebaseUser = userCredential.user;
+      pendingProfileWritesRef.current.add(firebaseUser.uid);
+      try {
+        const userData = buildProfileData(firebaseUser, {
+          email,
+          name,
+          phoneNumber,
+          isPhoneVerified,
+          role,
+          legalConsent,
+          artistDetails,
+        });
 
-      // Send email verification immediately after account creation
-      const userData: User = {
-        uid: firebaseUser.uid,
-        email: firebaseUser.email || email,
-        name,
-        phoneNumber,
-        isPhoneVerified,
-        isEmailVerified: false,
-        role,
-        ...(role === 'artist' && artistDetails ? {
-          storeName: artistDetails.storeName,
-          ...(artistDetails.storeBio && { storeBio: artistDetails.storeBio }),
-          city: artistDetails.city,
-          categories: artistDetails.categories,
-        } : {}),
-      };
-
-      await setDoc(doc(db, 'users', firebaseUser.uid), {
-        ...userData,
-        legalConsent: legalConsentRecord,
-      });
-      if (role !== 'admin') {
-        await sendCustomVerificationEmail(firebaseUser);
+        await setDoc(doc(db, 'users', firebaseUser.uid), userData);
+        if (auth.currentUser?.uid === firebaseUser.uid) {
+          authEventVersionRef.current += 1;
+          setUser(buildUserFromFirebase(firebaseUser, userData));
+          setProfileStatus('ready');
+        }
+      } catch (error) {
+        try {
+          await deleteUser(firebaseUser);
+        } catch (cleanupError) {
+          console.error('Failed to remove Auth account after profile creation failed:', cleanupError);
+        }
+        throw error;
+      } finally {
+        pendingProfileWritesRef.current.delete(firebaseUser.uid);
       }
-      setUser(userData);
     } catch (error) {
       console.error('Registration error:', error);
       throw error;
+    } finally {
+      registrationInProgressRef.current = false;
+    }
+  };
+
+  const completeProfile = async (profile: ProfileInput): Promise<User> => {
+    const firebaseUser = auth.currentUser;
+    if (!firebaseUser) {
+      throw new Error('Sign in again before completing your profile.');
+    }
+
+    const profileRef = doc(db, 'users', firebaseUser.uid);
+    const profileData = buildProfileData(firebaseUser, profile);
+    pendingProfileWritesRef.current.add(firebaseUser.uid);
+    try {
+      const savedProfile = await runTransaction(db, async (transaction) => {
+        const existingProfile = await transaction.get(profileRef);
+        if (existingProfile.exists()) return existingProfile.data();
+        transaction.set(profileRef, profileData);
+        return profileData;
+      });
+
+      if (auth.currentUser?.uid !== firebaseUser.uid) {
+        throw new Error('The active account changed while saving the profile. Please retry.');
+      }
+
+      authEventVersionRef.current += 1;
+      const resolvedUser = buildUserFromFirebase(firebaseUser, savedProfile);
+      setUser(resolvedUser);
+      setProfileStatus('ready');
+      return resolvedUser;
+    } catch (error) {
+      if (auth.currentUser?.uid === firebaseUser.uid) {
+        setUser(null);
+        setProfileStatus('missing');
+      }
+      console.error('Profile completion failed:', error);
+      throw error;
+    } finally {
+      pendingProfileWritesRef.current.delete(firebaseUser.uid);
     }
   };
 
   const logout = async () => {
     try {
-      const currentUser = auth.currentUser;
-      if (currentUser) {
-        await unregisterPushTokenForUser(currentUser.uid);
+      const firebaseUser = auth.currentUser;
+      if (firebaseUser) {
+        try {
+          await unregisterPushTokenForUser(firebaseUser.uid);
+        } catch (cleanupError) {
+          console.error('Failed to unregister push token during logout:', cleanupError);
+        }
       }
       await signOut(auth);
       setUser(null);
+      setProfileStatus('signedOut');
     } catch (error) {
       console.error('Logout error:', error);
       throw error;
     }
   };
 
-  const deleteAccount = async () => {
-    const firebaseUser = auth.currentUser;
-    if (!firebaseUser) throw new Error('No authenticated user');
-
-    // Account deletion is security-sensitive, so force Firebase Auth to issue
-    // a current token before sending it to the backend.
-    let response: Response;
-    try {
-      const idToken = await firebaseUser.getIdToken(true);
-      response = await fetch(`${cloudFunctionBaseUrl}/deleteAccount`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-      });
-    } catch (requestError: any) {
-      const error = new Error('Unable to reach account deletion service') as Error & { code?: string };
-      error.code = requestError?.code === 'auth/network-request-failed'
-        ? requestError.code
-        : 'auth/network-request-failed';
-      throw error;
-    }
-      if (!response.ok) {
-        let errorCode = 'account-delete-failed';
-        try {
-          const errorBody = await response.json();
-          errorCode = errorBody?.code || errorCode;
-          console.error('Account deletion service response:', {
-            status: response.status,
-            body: errorBody,
-          });
-        } catch {
-          // Keep the generic error when the endpoint did not return JSON.
-          console.error('Account deletion service returned:', response.status);
-        }
-        const error = new Error('Unable to delete account') as Error & { code?: string };
-        error.code = errorCode;
-        throw error;
-      }
-      await signOut(auth);
-    setUser(null);
-  };
-
-  const refreshUser = useCallback(async () => {
+  const refreshUser = async (): Promise<User | null> => {
     try {
       const firebaseUser = auth.currentUser;
-      if (!firebaseUser) return null;
-      try {
-        await reload(firebaseUser);
-      } catch (reloadError: any) {
-        if (reloadError?.code !== 'auth/network-request-failed') {
-          throw reloadError;
-        }
-        console.warn('Using cached authentication data while offline.');
+      if (!firebaseUser) {
+        setProfileStatus('signedOut');
+        return null;
       }
+      await firebaseUser.reload();
       const userDoc = await getDoc(doc(db, 'users', firebaseUser.uid));
+      if (auth.currentUser?.uid !== firebaseUser.uid) return null;
+      if (!userDoc.exists()) {
+        setUser(null);
+        setProfileStatus('missing');
+        return null;
+      }
       const userData = buildUserFromFirebase(firebaseUser, userDoc.data());
-      await setDoc(doc(db, 'users', firebaseUser.uid), {
-        isEmailVerified: firebaseUser.emailVerified,
-      }, { merge: true });
       setUser(userData);
+      setProfileStatus('ready');
       return userData;
     } catch (error) {
       console.error('Error refreshing user:', error);
+      setProfileStatus('error');
       return null;
     }
-  }, []);
-
-  const resendVerificationEmail = async () => {
-    const firebaseUser = auth.currentUser;
-    if (!firebaseUser) throw new Error('No authenticated user');
-    await sendCustomVerificationEmail(firebaseUser);
-  };
-
-  const resetPassword = async (email: string) => {
-    await sendPasswordResetEmail(auth, email.trim().toLowerCase());
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, authState, login, register, logout, deleteAccount, refreshUser, resetPassword, resendVerificationEmail }}>
+    <AuthContext.Provider value={{
+      user,
+      loading,
+      profileStatus,
+      login,
+      resetPassword,
+      resendVerificationEmail,
+      register,
+      completeProfile,
+      logout,
+      refreshUser,
+    }}>
       {children}
     </AuthContext.Provider>
   );

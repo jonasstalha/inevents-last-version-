@@ -8,6 +8,8 @@ web-build/
 !**/.env.example
 **/client_secret_*.json
 *.jks
+*.keystore
+**/credentials.json
 *.p8
 *.p12
 *.key
@@ -17,6 +19,8 @@ web-build/
 tsc-results.txt
 
 # Generated Android build files
+android/local.properties
+android/app/.cxx/
 android/app/build/
 android/build/
 android/.gradle/

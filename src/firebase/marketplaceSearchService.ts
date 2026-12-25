@@ -1,5 +1,5 @@
 import { getFunctions, httpsCallable } from 'firebase/functions';
-import { app } from './firebaseConfig';
+import { app, auth } from './firebaseConfig';
 
 export type MarketplaceKind = 'services' | 'artists';
 
@@ -108,8 +108,12 @@ export const searchMarketplace = async <T>(
     if (__DEV__) {
       console.info('Marketplace callable started', {
         kind: request.kind,
+        queryLength: (request.query || '').trim().length,
         pageSize: request.pageSize ?? 20,
-        hasCursor: Boolean(request.cursor),
+        filters,
+        cursorMode: request.cursor?.mode ?? 'first-page',
+        cursorValue: request.cursor?.value ?? null,
+        authContextPresent: Boolean(auth.currentUser),
       });
     }
     try {
@@ -118,6 +122,9 @@ export const searchMarketplace = async <T>(
         console.info('Marketplace callable completed', {
           kind: request.kind,
           resultCount: data.results.length,
+          totalHits: data.totalHits,
+          nextCursorMode: data.nextCursor?.mode ?? null,
+          nextCursorValue: data.nextCursor?.value ?? null,
           durationMs: Date.now() - startedAt,
         });
       }

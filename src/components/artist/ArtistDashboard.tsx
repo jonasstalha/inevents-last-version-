@@ -508,9 +508,11 @@ const ArtistMobileApp = () => {
       title: newEvent.title,
       description: newEvent.description,
       category: categories[0]?.name || '',
+      locationName: '',
       basePrice: 0,
       images: [],
       options: [],
+      items: [],
       location: '',
       rating: 0,
       reviewCount: 0,
@@ -520,9 +522,19 @@ const ArtistMobileApp = () => {
     // Save tickets to tickets subcollection
     const ticketData = newEvent.ticketTypes.map(t => ({
       ...t,
+      type: t.name || 'standard',
       eventTitle: newEvent.title,
       eventDate: newEvent.date,
       artistId: currentUser.uid,
+      name: newEvent.title,
+      location: '',
+      category: categories[0]?.name || '',
+      ticketTypes: newEvent.ticketTypes.map((ticketType) => ({
+        ...ticketType,
+        type: ticketType.name || 'standard',
+        price: Number(ticketType.price) || 0,
+        quantity: Number(ticketType.quantity) || 0,
+      })),
     }));
     try {
       await addServiceToFirebase(currentUser.uid, eventData);
@@ -1044,7 +1056,7 @@ const ArtistMobileApp = () => {
 
   return (
     <View style={[styles.mainContainer, { backgroundColor: '#FFFFF0' }]}>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
+      <StatusBar barStyle="dark-content" />
       {renderContent()}
       <View style={[styles.tabBar, { paddingBottom: insets.bottom }]}> 
         <TouchableOpacity 

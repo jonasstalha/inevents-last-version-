@@ -458,7 +458,7 @@ const ProfileEditPage = () => {
   /* -------- Render -------- */
   return (
     <>
-      <StatusBar barStyle="light-content" backgroundColor={T.primary} />
+      <StatusBar barStyle="light-content" />
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}

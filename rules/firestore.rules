@@ -310,7 +310,8 @@ service cloud.firestore {
         request.resource.data.artistId != null &&
         request.resource.data.totalPrice != null &&
         request.resource.data.type in ['ticket', 'service'] &&
-        request.resource.data.status == 'pending');
+        request.resource.data.status == 'pending' &&
+        request.resource.data.get('paymentStatus', 'unpaid') == 'unpaid');
 
       // Update:
       // Participants may only perform status transitions allowed for their role.
@@ -322,10 +323,7 @@ service cloud.firestore {
 
       // A client may delete only their own order; admins may delete any order.
       allow delete: if isAdmin() ||
-        (isAuthenticated() && (
-          request.auth.uid == resource.data.clientId ||
-          request.auth.uid == resource.data.artistId
-        ));
+        (isAuthenticated() && request.auth.uid == resource.data.clientId);
     }
     
     // DEPRECATED: These collections are no longer used
@@ -487,18 +485,17 @@ service cloud.firestore {
     
     // Phone verification codes (temporary, for auth)
     match /verificationCodes/{phoneNumber} {
-      allow read, write: if true; // Open for development/testing
-      // In production, restrict to: if request.auth != null
+      allow read, write: if false; // Server-managed verification data
     }
     
     // Email verification tokens
     match /emailVerifications/{tokenId} {
-      allow read, write: if true; // Open for verification process
+      allow read, write: if false; // Firebase Auth owns email verification
     }
     
     // Password reset tokens
     match /passwordResets/{tokenId} {
-      allow read, write: if true; // Open for reset process
+      allow read, write: if false; // Firebase Auth owns password reset
     }
     
     // ======= ADMIN & MANAGEMENT =======
@@ -516,7 +513,7 @@ service cloud.firestore {
     // Platform analytics
     match /analytics/{analyticsId} {
       allow read: if isAdmin();
-      allow write: if true; // Allow system to write analytics
+      allow write: if false; // Analytics writes belong to trusted backend/admin tooling
     }
     
     // Platform settings and configuration
@@ -584,6 +581,7 @@ service cloud.firestore {
        allow get: if isAuthenticated() && (
          resource == null ||
          request.auth.uid == resource.data.userId ||
+         request.auth.uid == resource.data.clientId ||
          request.auth.uid == resource.data.artistId ||
          isAdmin()
        );
@@ -597,6 +595,7 @@ service cloud.firestore {
 
        allow update: if isAuthenticated() && (
          request.auth.uid == resource.data.userId ||
+         request.auth.uid == resource.data.clientId ||
          request.auth.uid == resource.data.artistId ||
          isAdmin()
        );
@@ -626,11 +625,11 @@ service cloud.firestore {
     
     // Test collections (for development)
     match /test/{docId} {
-      allow read, write: if true; // Open for testing
+      allow read, write: if isAdmin();
     }
     
     match /testCollection/{docId} {
-      allow read, write: if true; // Open for testing
+      allow read, write: if isAdmin();
     }
     
     // Debug collection

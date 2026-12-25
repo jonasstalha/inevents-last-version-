@@ -17,7 +17,6 @@ import {
     View,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
-import { fetchServices } from '../../../src/api';
 import { fetchArtistCountFromFirebase } from '../../../src/firebase/artistsService';
 import { fetchAllTickets } from '../../../src/firebase/clientTicketsService';
 import { fetchMarketplaceServiceCountFromFirebase } from '../../../src/firebase/fetchAllServices';
@@ -59,7 +58,6 @@ interface NavigationItem {
 }
 
 export default function EventApp() {
-  const scrollViewRef = useRef<ScrollView>(null);
   const homeMountedAtRef = useRef(Date.now());
   const firstHomeContentLayoutLoggedRef = useRef(false);
   const [homeContentVisible, setHomeContentVisible] = useState(false);
@@ -98,7 +96,6 @@ export default function EventApp() {
   const [realTickets, setRealTickets] = useState<any[]>([]);
   const [eventCount, setEventCount] = useState<number>(0);
   const [artistCount, setArtistCount] = useState<number>(artists.length);
-  const [realServices, setRealServices] = useState<Service[]>([]);
   const [topTickets, setTopTickets] = useState<any[]>([]);
   const [homeSearchServices, setHomeSearchServices] = useState<any[]>([]);
   const [homeSearchLoading, setHomeSearchLoading] = useState(false);
@@ -631,42 +628,6 @@ export default function EventApp() {
     };
   }, [searchQuery]);
 
-  // Load nonessential service cards only after the Home content has appeared.
-  useEffect(() => {
-    if (!homeContentVisible) return;
-    let cancelled = false;
-    const fetchStartedAt = Date.now();
-    if (__DEV__) {
-      console.info('Home service fetch started', {
-        durationSinceMountMs: fetchStartedAt - homeMountedAtRef.current,
-      });
-    }
-    fetchServices()
-      .then(services => {
-        if (__DEV__) {
-          console.info('Home service fetch completed', {
-            durationMs: Date.now() - fetchStartedAt,
-            serviceCount: Array.isArray(services) ? services.length : 0,
-          });
-        }
-        if (!cancelled && Array.isArray(services)) {
-          // Shuffle services for randomness
-          const shuffled = services.sort(() => 0.5 - Math.random());
-          setRealServices(shuffled);
-        } else if (!cancelled) {
-          console.error('Services is not an array:', services);
-          setRealServices([]);
-        }
-      })
-      .catch(error => {
-        console.error('Error fetching services:', error);
-        if (!cancelled) setRealServices([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [homeContentVisible]);
-
   const onRefresh = async () => {
     setRefreshing(true);
     void fetchMarketplaceServiceCountFromFirebase()
@@ -675,14 +636,7 @@ export default function EventApp() {
         console.error('Error refreshing Firebase marketplace service count:', error);
       });
     try {
-      const [servicesData, ticketsData] = await Promise.all([
-        fetchServices(),
-        fetchAllTickets(),
-      ]);
-      if (Array.isArray(servicesData)) {
-        const shuffled = servicesData.sort(() => 0.5 - Math.random());
-        setRealServices(shuffled);
-      }
+      const ticketsData = await fetchAllTickets();
       if (Array.isArray(ticketsData)) {
         setRealTickets(ticketsData);
         setEventCount(ticketsData.length);
@@ -721,13 +675,12 @@ export default function EventApp() {
 
   return (
     <ScrollView
-      ref={scrollViewRef}
       style={styles.container}
       showsVerticalScrollIndicator={true}
       contentContainerStyle={{ flexGrow: 1 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#4C4EC7']} tintColor="#4C4EC7" />}
     >
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
+      <StatusBar barStyle="dark-content" />
       <View style={{ flex: 1, paddingBottom: 20 }}>
         {/* Enhanced Header Section */}
         <View style={styles.enhancedHeader}>

@@ -70,6 +70,10 @@ import {
   searchMarketplace,
 } from "@/src/firebase/marketplaceSearchService";
 import {
+  isMarketplaceCacheFresh,
+  shouldRevalidateMarketplaceCache,
+} from "@/src/firebase/marketplaceCachePolicy";
+import {
   clearSearchNavigationStartedAt,
   getSearchNavigationStartedAt,
 } from "@/src/utils/marketplaceNavigationTiming";
@@ -100,7 +104,7 @@ interface FeaturedService {
 // ─── Constants ───────────────────────────────────────────────────────────────
 const MARKETPLACE_PAGE_SIZE = 20;
 const MARKETPLACE_SERVICE_PAGE_SIZE = 7;
-const MARKETPLACE_SERVICE_CACHE_KEY = "@marketplace:service-search:v2";
+const MARKETPLACE_SERVICE_CACHE_KEY = "@marketplace:service-search:v3";
 const MARKETPLACE_SERVICE_CACHE_TTL_MS = 2 * 60 * 1000;
 
 interface CachedMarketplaceServices {
@@ -144,10 +148,13 @@ const readCachedMarketplaceServices = async (
     return null;
   }
   if (!isCachedMarketplaceServices(cached) || cached.requestKey !== requestKey) return null;
-  const cacheAge = Date.now() - cached.cachedAt;
   return {
     response: cached.response,
-    isFresh: cacheAge >= 0 && cacheAge <= MARKETPLACE_SERVICE_CACHE_TTL_MS,
+    isFresh: isMarketplaceCacheFresh(
+      cached.cachedAt,
+      Date.now(),
+      MARKETPLACE_SERVICE_CACHE_TTL_MS,
+    ),
   };
 };
 
@@ -486,7 +493,7 @@ const ServiceCard = React.memo(
               >
                 <Text style={styles.categoryBadgeText}>{service.category}</Text>
               </View>
-            ) : null}
+            ) : undefined}
 
             {/* Price badge top-right */}
             <View style={styles.priceBadge}>
@@ -512,7 +519,7 @@ const ServiceCard = React.memo(
                   {service.location || service.city}
                 </Text>
               </View>
-            ) : null}
+            ) : undefined}
 
             <Text style={styles.serviceDescription} numberOfLines={2}>
               {service.description ||
@@ -579,7 +586,7 @@ const StoryImageTemplate = React.memo(
   }: {
     service: MarketplaceServiceSummary;
     format: ServiceImageFormat;
-    captureRef?: React.RefObject<View | null>;
+    captureRef?: React.RefObject<React.ComponentRef<typeof View> | null>;
     onAssetsReady?: (format: ServiceImageFormat) => void;
     onLayout?: (format: ServiceImageFormat) => void;
   }) => {
@@ -1132,7 +1139,7 @@ export default function SearchScreen() {
   const [shareFormat, setShareFormat] = useState<ServiceImageFormat>("story");
   const [captureReady, setCaptureReady] = useState(false);
   const [captureInstanceKey, setCaptureInstanceKey] = useState(0);
-  const captureTemplateRef = useRef<View | null>(null);
+  const captureTemplateRef = useRef<React.ComponentRef<typeof View> | null>(null);
   const shareOperationLockRef = useRef(false);
   const captureReadinessRef = useRef<{
     assetsReady: boolean;
@@ -1222,6 +1229,9 @@ export default function SearchScreen() {
         kind,
         durationSinceMountMs: Date.now() - searchRenderedAtRef.current,
         debounceMs: searchQuery.trim() ? 250 : 0,
+        filters,
+        authReady: !authLoading,
+        authContextPresent: Boolean(user),
       });
     }
 
@@ -1265,7 +1275,7 @@ export default function SearchScreen() {
                 isFresh: cachedEntry.isFresh,
               });
             }
-            if (cachedEntry.isFresh && !shouldForceReload) {
+            if (!shouldRevalidateMarketplaceCache(cachedEntry.isFresh, shouldForceReload)) {
               loadedServiceRequestKeyRef.current = requestKey;
               return;
             }
@@ -1341,7 +1351,7 @@ export default function SearchScreen() {
         firstPageLoadingRef.current = false;
       }
     };
-  }, [activeTab, activeFilters, retryCount, searchQuery, serviceRequestKey]);
+  }, [activeTab, activeFilters, authLoading, retryCount, searchQuery, serviceRequestKey, user]);
 
   const loadMore = useCallback(async () => {
     if (
@@ -1549,7 +1559,7 @@ export default function SearchScreen() {
 
     const captureView = captureTemplateRef.current;
     if (!captureView) throw new Error("Le visuel à partager n’est pas prêt.");
-    return captureRef(captureView, {
+    return captureRef(captureTemplateRef, {
       format: "png",
       quality: 1,
       result: "tmpfile",
@@ -1702,7 +1712,7 @@ export default function SearchScreen() {
         </View>
       );
     }
-    return null;
+    return undefined;
   }, [activeTab, artists.length, hasMoreDisplay, loadingMore, loadMore, paginationError, services.length]);
 
   // ─── Render ───────────────────────────────────────────────────────────────
@@ -1881,7 +1891,7 @@ export default function SearchScreen() {
                     {searchError} Tap to retry.
                   </Text>
                 </TouchableOpacity>
-              ) : null}
+              ) : undefined}
               contentContainerStyle={styles.listContent}
               showsVerticalScrollIndicator={false}
               onEndReached={loadMore}
@@ -1917,7 +1927,7 @@ export default function SearchScreen() {
                   <TouchableOpacity onPress={() => setRetryCount((count) => count + 1)}>
                     <Text style={styles.emptyText}>Retry</Text>
                   </TouchableOpacity>
-                ) : null}
+                ) : undefined}
               </Animatable.View>
             </View>
           )}

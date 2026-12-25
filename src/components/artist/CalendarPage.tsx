@@ -5,7 +5,6 @@ import { collection, getFirestore, onSnapshot, query, where } from 'firebase/fir
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Image, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { fetchServicesByArtistId } from '../../firebase/artistServices';
-import { createInvoiceForOrder } from '../../firebase/invoiceService';
 import { confirmOrder, normalizeOrderStatus, rejectOrder, sendCounterOffer, warnClientCancellation } from '../../firebase/orderService';
 import { sortCompletedOrders } from '../../utils/timestamps';
 
@@ -231,12 +230,6 @@ const CalendarPage = () => {
     setOrders((prev) => prev.map((item) => item.id === orderId ? { ...item, status: 'confirmed' } : item));
     try {
       await confirmOrder(orderId);
-
-      try {
-        await createInvoiceForOrder(order as any);
-      } catch (invoiceError) {
-        console.warn('Order confirmed but invoice creation failed:', invoiceError);
-      }
 
       Alert.alert('Order Confirmed', 'Order accepted successfully!');
     } catch (error) {

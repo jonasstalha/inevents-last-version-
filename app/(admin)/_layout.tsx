@@ -3,7 +3,7 @@ import { Bell, Briefcase, CreditCard, LayoutDashboard, LogOut, Ticket, Users } f
 import { useEffect, useState } from 'react';
 import { Alert, BackHandler, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { collection, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { Theme } from '../../src/constants/theme';
 import { useAuth } from '../../src/context/AuthContext';
 import { db } from '../../src/firebase/firebaseConfig';
@@ -48,7 +48,6 @@ export default function AdminLayout() {
     const notifications = query(
       collection(db, 'users', user.uid, 'notifications'),
       where('isRead', '==', false),
-      orderBy('createdAt', 'desc'),
       limit(50),
     );
     return onSnapshot(notifications, (snapshot) => {

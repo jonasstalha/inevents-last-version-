@@ -73,7 +73,11 @@ test('moderation callable authorizes admins and atomically approves or removes l
     ['users/admin-1', { role: 'admin' }],
     ['users/artist-1', { role: 'artist' }],
     ['services/service-1', { artistId: 'artist-1', status: 'pending' }],
-    ['services/service-2', { artistId: 'artist-1', status: 'active' }],
+    ['services/service-2', {
+      artistId: 'artist-1',
+      status: 'active',
+      sourceNestedPath: 'users/artist-1/services/service-2',
+    }],
     ['users/artist-1/services/service-2', { artistId: 'artist-1', status: 'active' }],
   ]);
   const readSnapshot = (ref) => {
@@ -113,6 +117,7 @@ test('moderation callable authorizes admins and atomically approves or removes l
       const transaction = {
         get: (ref) => Promise.resolve(readSnapshot(ref)),
         update: (ref, data) => writes.push({ kind: 'update', ref, data }),
+        set: (ref, data) => writes.push({ kind: 'create', ref, data }),
         create: (ref, data) => writes.push({ kind: 'create', ref, data }),
         delete: (ref) => writes.push({ kind: 'delete', ref }),
       };

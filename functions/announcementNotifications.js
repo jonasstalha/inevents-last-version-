@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { FieldValue, FieldPath } = require('firebase-admin/firestore');
 
 const ANNOUNCEMENT_BATCH_SIZE = 100;
 const MAX_SELECTED_RECIPIENTS = 500;
@@ -108,7 +109,7 @@ const createAdminAnnouncementFunctions = (functions, admin, pushServices) => {
         notificationCount: 0,
         lastRecipientId: null,
         nextUserIndex: 0,
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
       });
       return false;
     });
@@ -152,7 +153,7 @@ const createAdminAnnouncementFunctions = (functions, admin, pushServices) => {
             : ['client', 'artist'];
         let query = firestore.collection('users')
           .where('role', roles.length === 1 ? '==' : 'in', roles.length === 1 ? roles[0] : roles)
-          .orderBy(admin.firestore.FieldPath.documentId())
+          .orderBy(FieldPath.documentId())
           .limit(ANNOUNCEMENT_BATCH_SIZE + 1);
         if (cursorAtStart) query = query.startAfter(cursorAtStart);
         const page = await query.get();
@@ -180,7 +181,7 @@ const createAdminAnnouncementFunctions = (functions, admin, pushServices) => {
             body: announcement.body,
             type: 'announcement',
             isRead: false,
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            createdAt: FieldValue.serverTimestamp(),
             pushDeliveryStatus: 'pending',
           });
           return 1;
@@ -199,9 +200,9 @@ const createAdminAnnouncementFunctions = (functions, admin, pushServices) => {
           status: hasMore ? 'pending' : 'completed',
           lastRecipientId: nextRecipientId,
           nextUserIndex: nextSelectedIndex,
-          processedCount: admin.firestore.FieldValue.increment(recipientSnapshots.length),
-          notificationCount: admin.firestore.FieldValue.increment(createdCount),
-          ...(hasMore ? {} : { completedAt: admin.firestore.FieldValue.serverTimestamp() }),
+          processedCount: FieldValue.increment(recipientSnapshots.length),
+          notificationCount: FieldValue.increment(createdCount),
+          ...(hasMore ? {} : { completedAt: FieldValue.serverTimestamp() }),
         });
       });
     });
@@ -258,7 +259,7 @@ const createAdminAnnouncementFunctions = (functions, admin, pushServices) => {
         }
         transaction.update(notificationRef, {
           pushDeliveryStatus: 'sending',
-          pushClaimedAt: admin.firestore.FieldValue.serverTimestamp(),
+          pushClaimedAt: FieldValue.serverTimestamp(),
         });
         return 'claimed';
       });
@@ -272,7 +273,7 @@ const createAdminAnnouncementFunctions = (functions, admin, pushServices) => {
             !/^(Exponent|Expo)PushToken\[[^\]]+\]$/.test(expoPushToken)) {
           await notificationRef.update({
             pushDeliveryStatus: 'no_valid_token',
-            pushClaimedAt: admin.firestore.FieldValue.delete(),
+            pushClaimedAt: FieldValue.delete(),
           });
           return;
         }
@@ -313,8 +314,8 @@ const createAdminAnnouncementFunctions = (functions, admin, pushServices) => {
         }
         await notificationRef.update({
           pushDeliveryStatus: 'accepted',
-          pushAcceptedAt: admin.firestore.FieldValue.serverTimestamp(),
-          pushClaimedAt: admin.firestore.FieldValue.delete(),
+          pushAcceptedAt: FieldValue.serverTimestamp(),
+          pushClaimedAt: FieldValue.delete(),
         });
       } catch (error) {
         if (error?.expoErrorCode === 'DeviceNotRegistered' && expoPushToken) {
@@ -325,7 +326,7 @@ const createAdminAnnouncementFunctions = (functions, admin, pushServices) => {
             }
             transaction.update(notificationRef, {
               pushDeliveryStatus: 'no_valid_token',
-              pushClaimedAt: admin.firestore.FieldValue.delete(),
+              pushClaimedAt: FieldValue.delete(),
             });
           });
           return;
@@ -333,7 +334,7 @@ const createAdminAnnouncementFunctions = (functions, admin, pushServices) => {
 
         await notificationRef.update({
           pushDeliveryStatus: 'failed',
-          pushClaimedAt: admin.firestore.FieldValue.delete(),
+          pushClaimedAt: FieldValue.delete(),
         });
         throw error;
       }

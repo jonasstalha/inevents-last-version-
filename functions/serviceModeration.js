@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { FieldValue } = require('firebase-admin/firestore');
 
 const isDocumentId = (value) =>
   typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('/');
@@ -72,23 +73,30 @@ function createServiceModerationFunctions(functions, admin) {
       const collectionName = itemType === 'ticket' ? 'tickets' : 'services';
       const topLevelRef = firestore.collection(collectionName).doc(serviceId);
       const topLevelSnapshot = await topLevelRef.get();
-      let listingRef = topLevelRef;
-      let listingData = topLevelSnapshot.data() || {};
+      let listingRef;
+      let listingData;
 
-      if (!topLevelSnapshot.exists) {
-        if (!artistId) {
-          throw new functions.https.HttpsError(
-            'failed-precondition',
-            'The listing owner is required to moderate a nested listing.',
-          );
-        }
+      if (artistId) {
         listingRef = firestore.collection('users').doc(artistId)
           .collection(collectionName).doc(serviceId);
         const nestedSnapshot = await listingRef.get();
-        if (!nestedSnapshot.exists) {
-          throw new functions.https.HttpsError('not-found', 'Listing not found.');
+        if (nestedSnapshot.exists) {
+          listingData = nestedSnapshot.data() || {};
+        } else if (topLevelSnapshot.exists) {
+          listingRef = topLevelRef;
+          listingData = topLevelSnapshot.data() || {};
+        } else {
+          listingRef = null;
+          listingData = {};
         }
-        listingData = nestedSnapshot.data() || {};
+      } else if (topLevelSnapshot.exists) {
+        listingRef = topLevelRef;
+        listingData = topLevelSnapshot.data() || {};
+      } else {
+        throw new functions.https.HttpsError(
+          'failed-precondition',
+          'The listing owner is required to moderate a nested-only listing.',
+        );
       }
 
       const storedArtistId = [listingData.artistId, listingData.userId]
@@ -105,6 +113,15 @@ function createServiceModerationFunctions(functions, admin) {
         artistSnapshot?.exists && artistSnapshot.data()?.role === 'artist',
       );
 
+      if (!listingRef) {
+        return {
+          changed: false,
+          notificationCreated: false,
+          notificationAvailable: canNotifyArtist,
+          notificationId: '',
+        };
+      }
+
       const notificationId = getModerationNotificationId(
         `${itemType}:${serviceId}`,
         event.status,
@@ -115,10 +132,14 @@ function createServiceModerationFunctions(functions, admin) {
         ? artistSnapshot.ref.collection('notifications').doc(notificationId)
         : null;
 
+      const topLevelSnapshotBeforeTransaction = listingRef.path !== topLevelRef.path
+        ? await topLevelRef.get()
+        : topLevelSnapshot;
+
       const result = await firestore.runTransaction(async (transaction) => {
         const currentListingSnapshot = await transaction.get(listingRef);
         if (!currentListingSnapshot.exists) {
-          throw new functions.https.HttpsError('not-found', 'Listing no longer exists.');
+          return { changed: false, notificationCreated: false };
         }
         const currentListing = currentListingSnapshot.data() || {};
         if (decision === 'approve' && currentListing.status === event.status) {
@@ -135,10 +156,26 @@ function createServiceModerationFunctions(functions, admin) {
         if (decision === 'approve') {
           transaction.update(listingRef, {
             status: event.status,
-            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
           });
+          if (listingRef.path !== topLevelRef.path) {
+            transaction.set(topLevelRef, {
+              ...currentListing,
+              status: event.status,
+              updatedAt: FieldValue.serverTimestamp(),
+              id: serviceId,
+              artistId: resolvedArtistId || currentArtistId,
+              userId: resolvedArtistId || currentArtistId,
+              sourceNestedPath: listingRef.path,
+            }, { merge: true });
+          }
         } else {
           transaction.delete(listingRef);
+          if (listingRef.path !== topLevelRef.path &&
+              topLevelSnapshotBeforeTransaction.exists &&
+              topLevelSnapshotBeforeTransaction.data()?.sourceNestedPath === listingRef.path) {
+            transaction.delete(topLevelRef);
+          }
         }
         if (notificationRef && !notificationSnapshot.exists) {
           transaction.create(notificationRef, {
@@ -152,7 +189,7 @@ function createServiceModerationFunctions(functions, admin) {
             body: event.body,
             type: event.type,
             isRead: false,
-            createdAt: admin.firestore.FieldValue.serverTimestamp(),
+            createdAt: FieldValue.serverTimestamp(),
             pushDeliveryStatus: 'pending',
           });
         }

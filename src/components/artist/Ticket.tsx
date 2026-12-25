@@ -1310,7 +1310,7 @@ export default function Ticket() {
 
   return (
     <>
-      <StatusBar barStyle="dark-content" backgroundColor="#FFFFF0" />
+      <StatusBar barStyle="dark-content" />
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

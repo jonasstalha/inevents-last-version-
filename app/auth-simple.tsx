@@ -287,6 +287,10 @@ export default function AuthScreen() {
            }
          }
       } else {
+        if (userRole === 'admin') {
+          Alert.alert('Registration unavailable', 'Administrator accounts must be provisioned by an existing administrator.');
+          return;
+        }
         // Perform registration
         if (!name.trim()) {
           Alert.alert('Validation Error', 'Please enter your full name');
@@ -307,13 +311,24 @@ export default function AuthScreen() {
         }
 
         setLoading(true);
-        await register(email, password, name, phone, false, userRole, {
-          termsOfServiceAccepted: termsAccepted,
-          privacyPolicyAccepted,
-        });
+        await register(
+          email,
+          password,
+          name,
+          phone,
+          false,
+          userRole,
+          {
+            termsOfServiceAccepted: termsAccepted,
+            privacyPolicyAccepted,
+          },
+          userRole === 'artist'
+            ? { storeName, city, categories }
+            : undefined,
+        );
         setLoading(false);
         
-        router.replace(userRole === 'admin' ? '/(admin)' : '/email-verification');
+        router.replace('/email-verification');
       }
     } catch (error: any) {
       setLoading(false);

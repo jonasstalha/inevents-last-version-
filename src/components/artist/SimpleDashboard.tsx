@@ -81,7 +81,7 @@ const SimpleDashboard = () => {
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      <StatusBar backgroundColor="#4C4EC7" barStyle="light-content" />
+      <StatusBar barStyle="light-content" />
 
       {/* Content */}
       <View style={styles.content}>

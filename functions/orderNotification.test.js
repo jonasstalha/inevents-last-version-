@@ -73,3 +73,36 @@ test('notification IDs are stable for retries and distinct across recipients or 
   assert.notEqual(first, getOrderNotificationId('order-1', 'new_order', 'artist-2'));
   assert.notEqual(first, getOrderNotificationId('order-1', 'status_pending_confirmed', 'artist-1'));
 });
+
+test('cross-role order transitions produce exactly one recipient notification', () => {
+  const matrix = [
+    ['pending', 'confirmed', 'client-1', 'client', 'status_pending_confirmed'],
+    ['pending', 'rejected', 'client-1', 'client', 'status_pending_rejected'],
+    ['confirmed', 'completed', 'client-1', 'client', 'status_confirmed_completed'],
+    ['accepted', 'completed', 'client-1', 'client', 'status_accepted_completed'],
+    ['pending', 'counter_offered', 'client-1', 'client', 'status_pending_counter_offered'],
+    ['counter_offered', 'confirmed', 'artist-1', 'artist', 'status_counter_offered_confirmed'],
+    ['counter_offered', 'rejected', 'artist-1', 'artist', 'status_counter_offered_rejected'],
+    ['pending', 'cancelled', 'artist-1', 'artist', 'status_pending_cancelled'],
+  ];
+
+  for (const [beforeStatus, afterStatus, recipientId, recipientRole, eventName] of matrix) {
+    const event = getOrderNotificationEvent(order(beforeStatus), order(afterStatus));
+    assert.ok(event);
+    assert.equal(event.recipientId, recipientId);
+    assert.equal(event.recipientRole, recipientRole);
+    assert.equal(event.event, eventName);
+    assert.equal(getOrderNotificationId('order-1', event.event, recipientId),
+      getOrderNotificationId('order-1', event.event, recipientId));
+  }
+});
+
+test('cancelled counter-offered orders notify the artist exactly once', () => {
+  const event = getOrderNotificationEvent(
+    order('counter_offered'),
+    order('cancelled'),
+  );
+  assert.equal(event.recipientId, 'artist-1');
+  assert.equal(event.recipientRole, 'artist');
+  assert.equal(event.status, 'cancelled');
+});

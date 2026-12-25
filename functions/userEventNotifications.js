@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const { FieldValue } = require('firebase-admin/firestore');
 
 const isDocumentId = (value) =>
   typeof value === 'string' && value.length > 0 && value.length <= 128 && !value.includes('/');
@@ -61,7 +62,7 @@ function createUserEventNotificationFunctions(functions, admin) {
           body: event.body,
           type: 'message',
           isRead: false,
-          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+          createdAt: FieldValue.serverTimestamp(),
           pushDeliveryStatus: 'pending',
         });
       });

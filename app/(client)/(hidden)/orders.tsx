@@ -1,7 +1,9 @@
 import { OrderStatusBadge } from '@/src/components/orders/OrderStatusBadge';
+import { db } from '@/src/firebase/firebaseConfig';
 import { useOrders } from '@/src/hooks/useOrders';
 import { Order } from '@/src/models/types';
 import { sortCompletedOrders } from '@/src/utils/timestamps';
+import { doc, getDoc } from 'firebase/firestore';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -27,16 +29,31 @@ export default function ClientOrdersScreen() {
     return activeOrders.filter((order) => order.status === activeTab);
   }, [activeOrders, activeTab]);
 
-  const openInvoice = async (invoiceUrl?: string) => {
+  const openInvoice = async (order: Order) => {
+    let invoiceUrl = order.invoiceUrl;
+    if (!invoiceUrl && order.status === 'completed') {
+      try {
+        const invoiceSnapshot = await getDoc(doc(db, 'invoices', order.invoiceId || order.id));
+        if (invoiceSnapshot.exists()) {
+          const invoiceData = invoiceSnapshot.data();
+          invoiceUrl = invoiceData.downloadURL || invoiceData.invoiceUrl || invoiceData.pdfUrl;
+        }
+      } catch (error) {
+        console.error('Unable to load invoice for completed order:', error);
+        Alert.alert('Invoice unavailable', 'Could not load this invoice. Please try again.');
+        return;
+      }
+    }
+
     if (!invoiceUrl) {
       Alert.alert('Invoice not available yet');
       return;
     }
-    const supported = await Linking.canOpenURL(invoiceUrl);
-    if (supported) {
+    try {
       await Linking.openURL(invoiceUrl);
-    } else {
-      Alert.alert('Cannot open invoice URL');
+    } catch (error) {
+      console.error('Unable to open invoice URL:', error);
+      Alert.alert('Cannot open invoice', 'Please try again or contact support.');
     }
   };
 
@@ -101,11 +118,13 @@ export default function ClientOrdersScreen() {
             <Text style={styles.detailsButtonText}>View details</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.invoiceButton, !item.invoiceUrl && styles.disabledButton]}
-            onPress={() => openInvoice(item.invoiceUrl)}
-            disabled={!item.invoiceUrl}
+            style={[styles.invoiceButton, item.status !== 'completed' && styles.disabledButton]}
+            onPress={() => void openInvoice(item)}
+            disabled={item.status !== 'completed'}
           >
-            <Text style={styles.invoiceButtonText}>{item.invoiceUrl ? 'Download invoice' : 'Pending invoice'}</Text>
+            <Text style={styles.invoiceButtonText}>
+              {item.status === 'completed' ? 'Download invoice' : 'Available after completion'}
+            </Text>
           </TouchableOpacity>
         </View>
       </View>

@@ -32,36 +32,75 @@ export async function uploadInvoicePdfFile(invoiceId: string, localUri: string):
 }
 
 export async function createInvoiceForOrder(order: Order): Promise<Invoice> {
+  const orderRef = doc(db, 'orders', order.id);
+  const orderSnapshot = await getDoc(orderRef);
+  if (!orderSnapshot.exists()) {
+    throw new Error('Cannot create an invoice for an order that no longer exists');
+  }
+
+  const orderData = orderSnapshot.data();
+  if (orderData.status !== 'completed') {
+    throw new Error('An invoice can only be created after the order is completed');
+  }
+
+  const rawTotal =
+    orderData.counterOfferPrice ??
+    orderData.price ??
+    orderData.totalPrice ??
+    orderData.clientPrice ??
+    orderData.budget ??
+    0;
+  const total = formatCurrency(Number(rawTotal) || 0);
+  const invoiceOrder = {
+    ...order,
+    ...orderData,
+    id: order.id,
+    totalPrice: total,
+    createdAt: order.createdAt,
+  } as Order;
+
   const existing = await getInvoiceByOrderId(order.id);
-  if (existing) {
+  if (existing?.pdfUrl && existing.total === total) {
+    await updateOrderInvoiceReference(order.id, existing.id, existing.pdfUrl);
     return existing;
   }
 
-  const total = formatCurrency(order.totalPrice || 0);
-  const invoiceNumber = generateInvoiceNumber();
-
   const invoiceRef = doc(db, 'invoices', order.id);
+  const invoiceNumber = existing?.invoiceNumber || generateInvoiceNumber();
+
   const invoice: Invoice = {
     id: invoiceRef.id,
     orderId: order.id,
-    clientId: order.clientId,
-    artistId: order.artistId,
+    clientId: orderData.clientId,
+    artistId: orderData.artistId,
     invoiceNumber,
     subtotal: total,
     taxes: 0,
     total,
     currency: CURRENCY,
     pdfUrl: '',
-    createdAt: new Date().toISOString(),
+    createdAt: getInvoiceDate(existing?.createdAt),
   };
 
-  await setDoc(invoiceRef, {
-    ...invoice,
-    pdfUrl: '',
-    createdAt: serverTimestamp(),
-  });
+  if (existing) {
+    await updateDoc(invoiceRef, {
+      clientId: invoice.clientId,
+      artistId: invoice.artistId,
+      invoiceNumber: invoice.invoiceNumber,
+      subtotal: invoice.subtotal,
+      taxes: invoice.taxes,
+      total: invoice.total,
+      currency: invoice.currency,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await setDoc(invoiceRef, {
+      ...invoice,
+      createdAt: serverTimestamp(),
+    });
+  }
 
-  const htmlFileUri = await createInvoicePdf(order, invoice);
+  const htmlFileUri = await createInvoicePdf(invoiceOrder, invoice);
   const pdfUrl = await uploadInvoicePdfFile(invoiceRef.id, htmlFileUri);
 
   await updateDoc(invoiceRef, {
@@ -69,15 +108,26 @@ export async function createInvoiceForOrder(order: Order): Promise<Invoice> {
     updatedAt: serverTimestamp(),
   });
 
-  await updateOrderInvoiceReference(order.id, invoiceRef.id);
+  await updateOrderInvoiceReference(order.id, invoiceRef.id, pdfUrl);
 
   return { ...invoice, pdfUrl };
 }
 
-async function updateOrderInvoiceReference(orderId: string, invoiceId: string) {
+function getInvoiceDate(value?: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value instanceof Date) return value.toISOString();
+  if (value && typeof value === 'object' && 'toDate' in value && typeof value.toDate === 'function') {
+    return value.toDate().toISOString();
+  }
+  return new Date().toISOString();
+}
+
+async function updateOrderInvoiceReference(orderId: string, invoiceId: string, pdfUrl: string) {
   const orderRef = doc(db, 'orders', orderId);
   await updateDoc(orderRef, {
     invoiceId,
+    invoiceUrl: pdfUrl,
+    invoicePdfUrl: pdfUrl,
     updatedAt: serverTimestamp(),
   });
 }
